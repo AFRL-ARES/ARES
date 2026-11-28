@@ -36,12 +36,12 @@ public sealed class RemoteVisualizationConfigManager : IRemoteVisualizationConfi
       _repo.AddOrUpdate(config);
   }
 
-  public async Task Add(RemoteVisualizationConfig config)
+  public async Task<string?> Add(RemoteVisualizationConfig config)
   {
     if(config is null)
     {
       _logger.LogWarning("Received a null config, no visualization will be created");
-      return;
+      return null;
     }
 
     _logger.LogDebug("Request Received to Add Remote Visualization Config with ID of {id}", config.UniqueId);
@@ -56,6 +56,7 @@ public sealed class RemoteVisualizationConfigManager : IRemoteVisualizationConfi
       await context.SaveChangesAsync();
       _repo.AddOrUpdate(config);
       _logger.LogInformation("Successfully Added new Remote Visualization Config with ID of {id}", config.UniqueId);
+      return config.UniqueId;
     }
     catch(Exception exception)
     {
@@ -64,6 +65,7 @@ public sealed class RemoteVisualizationConfigManager : IRemoteVisualizationConfi
         "Failed to Add Visualization",
         "The remote visualization could not be added. Check the logs for additional details.",
         NotificationSeverityEnum.Error);
+      return null;
     }
   }
 

@@ -10,6 +10,7 @@ internal class GeneralSettingsEntityConfiguration : AresEntityTypeBaseConfigurat
   public override void Configure(EntityTypeBuilder<AresGeneralSettingsConfig> builder)
   {
     base.Configure(builder);
+    builder.Ignore(settings => settings.DisplayCustomCommandWidget);
     builder.Property(b => b.CommandLatency).HasDuration();
     builder.Property(b => b.RetryCooldown).HasDuration();
     builder.Property(b => b.DisplayCompatabilityWarnings).HasDefaultValue(true);

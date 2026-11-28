@@ -27,7 +27,7 @@ using DynamicData;
 
 namespace Ares.Core.Grpc.Services;
 
-public class AutomationService : AresAutomation.AresAutomationBase
+public partial class AutomationService : AresAutomation.AresAutomationBase
 {
   private readonly IActiveCampaignTemplateStore _activeCampaignTemplateStore;
   private readonly IDbContextFactory<CoreDatabaseContext> _coreContextFactory;
@@ -204,7 +204,7 @@ public class AutomationService : AresAutomation.AresAutomationBase
   public override Task GetExecutionStatusStream(Empty request, IServerStreamWriter<ExperimentExecutionStatus> responseStream, ServerCallContext? context)
   {
     var observable = _executionReportStore.ExperimentStatusObservable;
-    return observable.Where(status => status is not null).Do(status => responseStream.WriteAsync(status!)).ToTask((context?.CancellationToken ?? CancellationToken.None));
+    return GrpcStreams.WriteAsync(observable.OfType<ExperimentExecutionStatus>(), responseStream, context?.CancellationToken ?? CancellationToken.None);
   }
 
   public override Task<CampaignExecutionStatusResponse> GetCampaignExecutionStatus(Empty request, ServerCallContext? context)
@@ -219,17 +219,15 @@ public class AutomationService : AresAutomation.AresAutomationBase
   public override Task GetCampaignExecutionStateStream(Empty request, IServerStreamWriter<CampaignExecutionState> responseStream, ServerCallContext? context)
   {
     var observable = _executionReportStore.CampaignStatusObservable;
-    return observable!
-      .OfType<CampaignExecutionStatus>()
-      .Select(status => new CampaignExecutionState 
-      { 
-        CampaignId = status.CampaignId, 
-        State = status.State, 
-        AnalysisState = status.AnalysisState, 
-        PlannerState = status.PlannerState 
-      })
-      .Do(state => responseStream.WriteAsync(state))
-      .ToTask((context?.CancellationToken ?? CancellationToken.None));
+    var states = observable.OfType<CampaignExecutionStatus>()
+      .Select(status => new CampaignExecutionState
+      {
+        CampaignId = status.CampaignId,
+        State = status.State,
+        AnalysisState = status.AnalysisState,
+        PlannerState = status.PlannerState
+      });
+    return GrpcStreams.WriteAsync(states, responseStream, context?.CancellationToken ?? CancellationToken.None);
   }
 
   public override Task<Empty> StopExecution(Empty request, ServerCallContext? context)

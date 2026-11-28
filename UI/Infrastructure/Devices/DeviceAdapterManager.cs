@@ -19,6 +19,7 @@ public class DeviceAdapterManager : IAsyncDisposable
   private readonly ILogger<DeviceAdapterManager> _logger;
   private readonly CancellationTokenSource _remoteDeviceCTS = new();
   private readonly CancellationTokenSource _silaDeviceCTS = new();
+  private int _disposed;
   private Task? _remoteDevicePollingTask;
   private Task? _silaDevicePollingTask;
   private bool _isErrorState;
@@ -223,15 +224,18 @@ public class DeviceAdapterManager : IAsyncDisposable
 
   public async ValueTask DisposeAsync()
   {
-    await _remoteDeviceCTS.CancelAsync();
-    if(_remoteDevicePollingTask is not null)
-      await _remoteDevicePollingTask;
-
-    if(_silaDevicePollingTask is not null)
-      await _silaDevicePollingTask;
-    
-    _remoteDeviceCTS.Dispose();
-    _silaDeviceCTS.Dispose();
-    GC.SuppressFinalize(this);
+    if(Interlocked.Exchange(ref _disposed, 1) != 0)
+      return;
+    try
+    {
+      await Task.WhenAll(_remoteDeviceCTS.CancelAsync(), _silaDeviceCTS.CancelAsync());
+      await Task.WhenAll(_remoteDevicePollingTask ?? Task.CompletedTask, _silaDevicePollingTask ?? Task.CompletedTask);
+    }
+    finally
+    {
+      _remoteDeviceCTS.Dispose();
+      _silaDeviceCTS.Dispose();
+      GC.SuppressFinalize(this);
+    }
   }
 }

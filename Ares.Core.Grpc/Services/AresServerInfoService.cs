@@ -1,9 +1,7 @@
-using System.Threading;
-using System;
 using System.Reactive.Linq;
 using System.Reflection;
+using System.Threading;
 using System.Threading.Tasks;
-using Ares.Datamodel;
 using Ares.Services;
 using Google.Protobuf.WellKnownTypes;
 using Grpc.Core;
@@ -11,26 +9,32 @@ using Microsoft.AspNetCore.Authorization;
 
 namespace Ares.Core.Grpc.Services;
 
-public class AresServerInfoService : AresServerInfo.AresServerInfoBase
+public class AresServerInfoService(StartupStateTracker startup) : AresServerInfo.AresServerInfoBase
 {
-  [AllowAnonymous]
+  public const string StatusAccessPolicy = "AresServerStatus";
+
   public override Task<ServerInfoResponse> GetServerInfo(Empty request, ServerCallContext? context)
   {
-    var serverInfo = new ServerInfoResponse
+    var assembly = Assembly.GetEntryAssembly()?.GetName();
+    return Task.FromResult(new ServerInfoResponse
     {
-      ServerName = Assembly.GetEntryAssembly()?.GetName().Name,
-      Version = Assembly.GetEntryAssembly()?.GetName().Version?.ToString()
-    };
-
-    return Task.FromResult(serverInfo);
+      ServerName = assembly?.Name ?? "",
+      Version = assembly?.Version?.ToString() ?? "",
+      Ready = startup.IsReady,
+      DemoMode = AresConfig.DemoMode
+    });
   }
 
-  [AuthorizeRoles(AresUserType.AresUser)]
-  public override async Task GetServerStatusStream(Empty request, IServerStreamWriter<ServerStatusResponse> responseStream, ServerCallContext? context)
+  [Authorize(Policy = StatusAccessPolicy)]
+  public override Task GetServerStatusStream(Empty request, IServerStreamWriter<ServerStatusResponse> stream, ServerCallContext? context)
   {
-    var cancellationToken = context?.CancellationToken ?? CancellationToken.None;
-    var observable = ServerStatusHelper.ServerStatusSubject.AsObservable();
-    observable.Subscribe(response => responseStream.WriteAsync(response), () => {}, cancellationToken);
-    await observable;
+    var updates = ServerStatusHelper.ServerStatusSubject.Select(status =>
+    {
+      var snapshot = status.Clone();
+      snapshot.Ready = startup.IsReady;
+      snapshot.DemoMode = AresConfig.DemoMode;
+      return snapshot;
+    });
+    return GrpcStreams.WriteAsync(updates, stream, context?.CancellationToken ?? CancellationToken.None);
   }
 }

@@ -1,6 +1,8 @@
 using System;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
+using Ares.Datamodel.Visualizing.Remote;
 using Ares.Core.Exceptions;
 using Ares.Core.Visualization;
 using Ares.Core.Visualization.Managers;
@@ -127,7 +129,21 @@ public class VisualizerService : AresVisualizerManagementService.AresVisualizerM
     return Task.FromResult(visualizer.Settings);
   }
 
-  public async Task<AresStructSchema> GetVisualizerSettingsSchema(string visualizerId)
+  public override Task<AresStructSchema> GetVisualizerSettingsSchema(VisualizerSettingsRequest request, ServerCallContext context)
+  {
+    if(_visualizerRepo.GetVisualizerById(request.VisualizerId) is null)
+      throw new RpcException(new Status(StatusCode.NotFound, "Visualizer not found."));
+    return GetVisualizerSettingsSchema(request.VisualizerId, context.CancellationToken);
+  }
+
+  public override Task<VisualizationOptionsResponse> GetVisualizationOptions(VisualizerInfoRequest request, ServerCallContext context)
+  {
+    var visualizer = _visualizerRepo.GetVisualizerById(request.VisualizerId)
+      ?? throw new RpcException(new Status(StatusCode.NotFound, "Visualizer not found."));
+    return visualizer.GetVisualizationOptions(context.CancellationToken);
+  }
+
+  public async Task<AresStructSchema> GetVisualizerSettingsSchema(string visualizerId, CancellationToken cancellationToken = default)
   {
     var visualizer = _visualizerRepo.GetVisualizerById(visualizerId);
 
@@ -137,11 +153,13 @@ public class VisualizerService : AresVisualizerManagementService.AresVisualizerM
       return new AresStructSchema();
     }
 
-    var options = await visualizer.GetVisualizationOptions();
+    var options = await visualizer.GetVisualizationOptions(cancellationToken);
     var schema = new AresStructSchema();
 
     foreach(var option in options.VisualizationOptions)
     {
+      if(option.VisualizationSettingsSchema is null)
+        continue;
       foreach(var field in option.VisualizationSettingsSchema.Fields)
       {
         if(!schema.Fields.ContainsKey(field.Key))
