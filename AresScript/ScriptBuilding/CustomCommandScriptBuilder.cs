@@ -47,14 +47,10 @@ public static class CustomCommandScriptBuilder
     output.Append(signature).AppendLine(":");
 
     foreach(var line in normalizedBody.Split('\n'))
-    {
       output.Append("  ").AppendLine(line);
-    }
 
     if(string.IsNullOrWhiteSpace(normalizedBody))
-    {
       output.Append("  ").Append(EmptyBodyFallback);
-    }
 
     return output.ToString();
   }
