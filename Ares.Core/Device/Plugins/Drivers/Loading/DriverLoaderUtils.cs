@@ -77,12 +77,14 @@ public static class DriverLoaderUtils
         case AresDataType.IntArray:
         case AresDataType.FloatArray:
         case AresDataType.NumberArray:
-          schema.MinNumberValue = definition.Constraints.Min;
-          schema.MaxNumberValue = definition.Constraints.Max;
+          if(definition.Constraints.Min != definition.Constraints.Max)
+          {
+            schema.MinNumberValue = definition.Constraints.Min;
+            schema.MaxNumberValue = definition.Constraints.Max;
+          }
           break;
       }
     }
-
     return schema;
   }
 
