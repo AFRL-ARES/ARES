@@ -1262,9 +1262,9 @@ public class AresBaseInterpreter : AresLangBaseVisitor<Task<AresValue>>
   public override async Task<AresValue> VisitUnaryMinus([NotNull] AresLangParser.UnaryMinusContext context)
   {
     var value = await Visit(context.expression());
-    if(value.KindCase == AresValue.KindOneofCase.NumberValue)
+    if(value.TryGetNumericValue(out var numericValue))
     {
-      return AresValueHelper.CreateNumber(-value.NumberValue);
+      return AresValueHelper.CreateNumber(-numericValue);
     }
 
     try
@@ -1314,21 +1314,21 @@ public class AresBaseInterpreter : AresLangBaseVisitor<Task<AresValue>>
       throw new AresInterpreterException(ex.Message, context.expression(1).Start.Line, context.expression(1).Start.Column);
     }
 
-    if(!left.HasNumberValue)
+    if(!left.TryGetNumericValue(out var leftNumericValue))
     {
       throw new AresInterpreterException("Left hand side is not numeric.", context.expression(0).Start.Line, context.expression(0).Start.Column);
     }
 
-    if(!right.HasNumberValue)
+    if(!right.TryGetNumericValue(out var rightNumericValue))
     {
       throw new AresInterpreterException("Right hand side is not numeric.", context.expression(1).Start.Line, context.expression(1).Start.Column);
     }
 
     var result = context.op.Type switch
     {
-      AresLangParser.MUL => left.NumberValue * right.NumberValue,
-      AresLangParser.DIV => left.NumberValue / right.NumberValue,
-      AresLangParser.MOD => left.NumberValue % right.NumberValue,
+      AresLangParser.MUL => leftNumericValue * rightNumericValue,
+      AresLangParser.DIV => leftNumericValue / rightNumericValue,
+      AresLangParser.MOD => leftNumericValue % rightNumericValue,
       _ => throw new AresInterpreterException(
         $"Wrong operation type {context.op.Type}.",
         context.op.Line,
@@ -1344,9 +1344,9 @@ public class AresBaseInterpreter : AresLangBaseVisitor<Task<AresValue>>
     var left = await Visit(context.expression(0));
     var right = await Visit(context.expression(1));
 
-    if(left.HasNumberValue && right.HasNumberValue)
+    if(left.TryGetNumericValue(out var leftNumericValue) && right.TryGetNumericValue(out var rightNumericValue))
     {
-      return AresValueHelper.CreateNumber(left.NumberValue + right.NumberValue);
+      return AresValueHelper.CreateNumber(leftNumericValue + rightNumericValue);
     }
 
     try
@@ -1384,17 +1384,17 @@ public class AresBaseInterpreter : AresLangBaseVisitor<Task<AresValue>>
       throw new AresInterpreterException(ex.Message, context.expression(1).Start.Line, context.expression(1).Start.Column);
     }
 
-    if(!left.HasNumberValue)
+    if(!left.TryGetNumericValue(out var leftNumericValue))
     {
       throw new AresInterpreterException("Left hand side is not numeric.", context.expression(0).Start.Line, context.expression(0).Start.Column);
     }
 
-    if(!right.HasNumberValue)
+    if(!right.TryGetNumericValue(out var rightNumericValue))
     {
       throw new AresInterpreterException("Right hand side is not numeric.", context.expression(1).Start.Line, context.expression(1).Start.Column);
     }
 
-    return AresValueHelper.CreateNumber(left.NumberValue - right.NumberValue);
+    return AresValueHelper.CreateNumber(leftNumericValue - rightNumericValue);
   }
 
   public override async Task<AresValue> VisitRelational([NotNull] AresLangParser.RelationalContext context)
@@ -1402,22 +1402,22 @@ public class AresBaseInterpreter : AresLangBaseVisitor<Task<AresValue>>
     var left = await Visit(context.expression(0));
     var right = await Visit(context.expression(1));
 
-    if(!left.HasNumberValue)
+    if(!left.TryGetNumericValue(out var leftNumericValue))
     {
       throw new AresInterpreterException("Left hand side is not numeric.", context.expression(0).Start.Line, context.expression(0).Start.Column);
     }
 
-    if(!right.HasNumberValue)
+    if(!right.TryGetNumericValue(out var rightNumericValue))
     {
       throw new AresInterpreterException("Right hand side is not numeric.", context.expression(1).Start.Line, context.expression(1).Start.Column);
     }
 
     var result = context.op.Type switch
     {
-      AresLangParser.GT => left.NumberValue > right.NumberValue,
-      AresLangParser.LT => left.NumberValue < right.NumberValue,
-      AresLangParser.GE => left.NumberValue >= right.NumberValue,
-      AresLangParser.LE => left.NumberValue <= right.NumberValue,
+      AresLangParser.GT => leftNumericValue > rightNumericValue,
+      AresLangParser.LT => leftNumericValue < rightNumericValue,
+      AresLangParser.GE => leftNumericValue >= rightNumericValue,
+      AresLangParser.LE => leftNumericValue <= rightNumericValue,
       _ => throw new AresInterpreterException(
         $"Wrong operation type {context.op.Type}.",
         context.op.Line,

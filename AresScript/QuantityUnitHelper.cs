@@ -107,7 +107,7 @@ public static class QuantityUnitHelper
     unit = null;
     error = null;
 
-    if(valueArg is null || !valueArg.HasNumberValue)
+    if(valueArg is null || !valueArg.TryGetNumericValue(out var numericValue))
     {
       error = "expected first argument 'value' to be a number.";
       return false;
@@ -125,7 +125,7 @@ public static class QuantityUnitHelper
       return false;
     }
 
-    scalar = valueArg.NumberValue;
+    scalar = numericValue;
     unit = parsedUnit;
     return true;
   }
@@ -185,9 +185,9 @@ public static class QuantityUnitHelper
       return rightQuantity.As(rightQuantity.QuantityInfo.BaseUnitInfo.Value);
     }
 
-    if(allowRightNumberOperand && right.HasNumberValue)
+    if(allowRightNumberOperand && right.TryGetNumericValue(out var numericValue))
     {
-      return right.NumberValue;
+      return numericValue;
     }
 
     throw new AresQuantityException("Right hand side must be a compatible quantity.");

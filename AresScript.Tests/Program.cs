@@ -306,6 +306,61 @@ public class InterpreterTests
     await RunScriptAsync(script);
   }
 
+  [TestCase("Float")]
+  [TestCase("Int")]
+  public async Task Numeric_Scalar_Values_Support_Arithmetic_And_Comparison(string scalarType)
+  {
+    var value = scalarType switch
+    {
+      "Float" => AresValueHelper.CreateFloat(2.5),
+      "Int" => AresValueHelper.CreateInt(2),
+      _ => throw new ArgumentOutOfRangeException(nameof(scalarType), scalarType, null)
+    };
+
+    var env = await RunScriptWithEnvironmentAsync(
+      """
+      sum = value + 1
+      difference = value - 1
+      product = value * 2
+      quotient = value / 2
+      remainder = value % 2
+      negative = -value
+      less_than = value < 3
+      greater_than = value > 1
+      """,
+      environment => environment.AssignVariable("value", value));
+
+    var expected = scalarType == "Float" ? 2.5 : 2d;
+    Assert.That(env["sum"].NumberValue, Is.EqualTo(expected + 1));
+    Assert.That(env["difference"].NumberValue, Is.EqualTo(expected - 1));
+    Assert.That(env["product"].NumberValue, Is.EqualTo(expected * 2));
+    Assert.That(env["quotient"].NumberValue, Is.EqualTo(expected / 2));
+    Assert.That(env["remainder"].NumberValue, Is.EqualTo(expected % 2));
+    Assert.That(env["negative"].NumberValue, Is.EqualTo(-expected));
+    Assert.That(env["less_than"].BoolValue, Is.True);
+    Assert.That(env["greater_than"].BoolValue, Is.True);
+  }
+
+  [TestCase("Float")]
+  [TestCase("Int")]
+  public async Task Validation_Allows_Numeric_Scalar_Values_In_Arithmetic_And_Comparison(string scalarType)
+  {
+    var type = scalarType switch
+    {
+      "Float" => AresDataType.Float,
+      "Int" => AresDataType.Int,
+      _ => throw new ArgumentOutOfRangeException(nameof(scalarType), scalarType, null)
+    };
+
+    await ValidateScriptAsync(
+      """
+      sum = value + 1
+      product = value * 2
+      less_than = value < 3
+      """,
+      environment => environment.AssignVariable("value", AresValueHelper.CreateNumber(2), AresSchemaBuilder.Entry(type).Build()));
+  }
+
   [Test]
   public async Task Quantity_Add_Returns_Result_In_Left_Unit()
   {

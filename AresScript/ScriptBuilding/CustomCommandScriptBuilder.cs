@@ -26,20 +26,13 @@ public static class CustomCommandScriptBuilder
     return $"{FunctionPrefix}{safeName}";
   }
 
-  public static string BuildFunctionSignature(
-    string commandName,
-    IEnumerable<AresScriptParameter> parameters,
-    AresValueSchema? returnSchema = null)
+  public static string BuildFunctionSignature(string commandName, IEnumerable<AresScriptParameter> parameters, AresValueSchema? returnSchema = null)
   {
     ArgumentNullException.ThrowIfNull(parameters);
     return ScriptBuildingHelpers.BuildFunctionSignature(BuildFunctionName(commandName), parameters, returnSchema);
   }
 
-  public static string BuildWrappedScript(
-    string commandName,
-    IEnumerable<AresScriptParameter> parameters,
-    AresValueSchema? returnSchema,
-    string? scriptBody)
+  public static string BuildWrappedScript(string commandName, IEnumerable<AresScriptParameter> parameters, AresValueSchema? returnSchema, string? scriptBody)
   {
     var signature = BuildFunctionSignature(commandName, parameters, returnSchema);
     var normalizedBody = NormalizeBody(scriptBody);

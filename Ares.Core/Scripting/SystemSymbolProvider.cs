@@ -55,7 +55,10 @@ public class SystemSymbolProvider() : ISymbolProvider
         inputSchema, 
         outputSchema, 
         Namespace: string.Empty,
-        ParentName: $"system");
+        ParentName: $"system")
+      {
+        Documentation = sysCommand.Description
+      };
 
       symbols.Add(functionSymbol);
       systemCmdFunctionFields[sanitizedName] = functionSymbol;
