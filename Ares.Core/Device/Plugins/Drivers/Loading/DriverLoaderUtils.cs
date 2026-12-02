@@ -57,6 +57,32 @@ public static class DriverLoaderUtils
       }
     }
 
+    if(definition.Constraints is not null)
+    {
+      switch(type)
+      {
+        case AresDataType.String:
+        case AresDataType.StringArray:
+          if(definition.Constraints.Options.Any())
+          {
+            schema.StringChoices = new();
+            schema.StringChoices.Strings.AddRange(definition.Constraints.Options);
+          }
+
+          break;
+
+        case AresDataType.Number:
+        case AresDataType.Float:
+        case AresDataType.Int:
+        case AresDataType.IntArray:
+        case AresDataType.FloatArray:
+        case AresDataType.NumberArray:
+          schema.MinNumberValue = definition.Constraints.Min;
+          schema.MaxNumberValue = definition.Constraints.Max;
+          break;
+      }
+    }
+
     return schema;
   }
 
