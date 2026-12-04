@@ -1,3 +1,4 @@
+using Ares.Core.Device.Managers;
 using Ares.Core.Device.Plugins.Drivers;
 using Ares.Core.Device.Providers;
 using Ares.Core.Grpc.Services;
@@ -17,16 +18,19 @@ public partial class PluginDeviceSettingsListViewModel : ReactiveObject
   private readonly IDeviceConfigProvider _configProvider;
   private readonly IAresDeviceProvider _deviceProvider;
   private readonly IAresUINotificationService _notificationService;
+  private readonly IDeviceConfigManager _deviceConfigManager;
 
   public PluginDeviceSettingsListViewModel(DevicesService devicesClient,
     IAresUINotificationService notificationService, 
     IAresDeviceProvider deviceProvider, 
-    IDeviceConfigProvider configProvider)
+    IDeviceConfigProvider configProvider,
+    IDeviceConfigManager deviceConfigManager)
   {
     _devicesService = devicesClient;
     _notificationService = notificationService;
     _configProvider = configProvider;
     _deviceProvider = deviceProvider;
+    _deviceConfigManager = deviceConfigManager;
   }
 
   public async Task Initialize(DeviceDriver driver)
@@ -64,7 +68,7 @@ public partial class PluginDeviceSettingsListViewModel : ReactiveObject
   private void UpdateViewModels(IEnumerable<DeviceConfig> deviceConfigs)
   {
     SettingsViewModels.Clear();
-    var viewModels = deviceConfigs.Select(device => new PluginDeviceSettingsViewModel(device, Driver, _devicesService, _deviceProvider, _notificationService, OnDeviceRemoved)).ToList();
+    var viewModels = deviceConfigs.Select(device => new PluginDeviceSettingsViewModel(device, Driver, _devicesService, _deviceProvider, _notificationService, _deviceConfigManager, OnDeviceRemoved)).ToList();
     viewModels.ForEach(SettingsViewModels.Add);
   }
 

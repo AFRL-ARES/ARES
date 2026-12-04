@@ -1,3 +1,4 @@
+using Ares.Core.Device.Managers;
 using Ares.Core.Device.Plugins.Drivers;
 using Ares.Core.Device.Providers;
 using Ares.Core.Grpc.Services;
@@ -19,18 +20,21 @@ public partial class PluginDeviceSettingsViewModel : ReactiveObject
   private readonly DevicesService _devicesService;
   private readonly IAresDeviceProvider _deviceProvider;
   private readonly IAresUINotificationService _notificationService;
+  private readonly IDeviceConfigManager _deviceConfigManager;
 
   public PluginDeviceSettingsViewModel(DeviceConfig deviceConfig, 
     DeviceDriver driver, 
     DevicesService devicesService,
     IAresDeviceProvider deviceProvider,
     IAresUINotificationService notificationService,
+    IDeviceConfigManager deviceConfigManager,
     Func<Task> onRemoveCallback)
   {
     _deviceConfig = deviceConfig;
     _devicesService = devicesService;
     _notificationService = notificationService;
     _deviceProvider = deviceProvider;
+    _deviceConfigManager = deviceConfigManager;
     Name = _deviceConfig.DeviceName;
     Id = _deviceConfig.DeviceId;
 
@@ -95,31 +99,36 @@ public partial class PluginDeviceSettingsViewModel : ReactiveObject
 
   public async Task PushSettingsAsync()
   {
-    try
+    if(Device is not null)
     {
-      if(Device is not null)
+      try
+      {
         await Device.UpdateSettings(Settings);
 
-      var successNotification = new AresNotification
+        _deviceConfig.DeviceSettings = Settings;
+        await _deviceConfigManager.Update(_deviceConfig.UniqueId, _deviceConfig);
+
+        var successNotification = new AresNotification
+        {
+          Title = "Update Device Settings",
+          Message = $"ARES successfully updated the settings for {Device.Name}!",
+          NotificationSeverity = Severity.Success
+        };
+
+        _notificationService.PushNotification(successNotification);
+      }
+        
+      catch(Exception ex)
       {
-        Title = "Update Device Settings",
-        Message = $"ARES successfully updated the settings for {Device?.Name}!",
-        NotificationSeverity = Severity.Success
-      };
+        var failureNotification = new AresNotification
+        {
+          Title = "Failed to Update Device Settings",
+          Message = $"ARES failed to update the settings for {Device.Name}, reason: {ex.Message}",
+          NotificationSeverity = Severity.Error
+        };
 
-      _notificationService.PushNotification(successNotification);
-    }
-
-    catch(Exception ex)
-    {
-      var failedNotification = new AresNotification
-      {
-        Title = "Failed to Update Settings",
-        Message = $"ARES failed to update the settings for {Device?.Name}. Reason: {ex.Message}", 
-        NotificationSeverity = Severity.Warning 
-      };
-
-      _notificationService.PushNotification(failedNotification);
+        _notificationService.PushNotification(failureNotification);
+      }
     }
   }
 
