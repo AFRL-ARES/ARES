@@ -257,6 +257,7 @@ public sealed class RemoteDevice : AresDevice, IAsyncDisposable
     catch(RpcException ex)
     {
       _logger.LogCritical(ex, "DEVICE {device} FAILED TO ENTER SAFE MODE", Name);
+      throw;
     }
   }
 
