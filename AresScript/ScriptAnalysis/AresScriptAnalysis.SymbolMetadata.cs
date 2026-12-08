@@ -259,6 +259,18 @@ public static partial class AresScriptAnalysis
     if(parentValue.StructValue is not null
       && parentValue.StructValue.Fields.TryGetValue(memberIdentifier, out var structMember))
     {
+      if(structMember.FunctionValue is not null
+        && environment.TryGetSystemFunction(structMember.FunctionValue.FunctionId, out var systemFunction))
+      {
+        return BuildFunctionMetadataForSymbolMetadata(
+          memberIdentifier,
+          parentIdentifier,
+          systemFunction.Detail ?? string.Empty,
+          systemFunction.Documentation ?? string.Empty,
+          systemFunction.InputSchema,
+          systemFunction.OutputSchema);
+      }
+
       return BuildValueSymbolMetadata(memberIdentifier, parentIdentifier, structMember);
     }
 

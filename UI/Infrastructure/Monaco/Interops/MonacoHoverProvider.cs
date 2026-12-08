@@ -133,14 +133,18 @@ public sealed class MonacoHoverProvider(ScriptingService scriptingService) : IMo
 
     sb.AppendLine().AppendLine();
     sb.Append("**").Append(title).AppendLine("**");
-    sb.AppendLine("```text");
 
     foreach(var field in schema.Fields)
     {
-      sb.Append(field.Key).Append(": ").AppendLine(field.Value.Stringify());
+      sb.Append("- **").Append(field.Key).Append("**: `").Append(field.Value.Stringify()).Append('`');
+      if(!string.IsNullOrWhiteSpace(field.Value.Description))
+      {
+        sb.Append(" — ").Append(field.Value.Description.Trim());
+      }
+
+      sb.AppendLine();
     }
 
-    sb.AppendLine("```");
   }
 
   private static void AppendAresValueSchemaSection(StringBuilder sb, string title, AresValueSchema? entry)

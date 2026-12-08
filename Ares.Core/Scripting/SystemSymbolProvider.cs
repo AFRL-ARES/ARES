@@ -46,7 +46,8 @@ public class SystemSymbolProvider() : ISymbolProvider
       });
 
       var inputSchema = new AresStructSchema();
-      sysCommand.Parameters.Select(p => inputSchema.Fields[p.Name] = p.Schema);
+      foreach(var parameter in sysCommand.Parameters)
+        inputSchema.Fields[parameter.Name] = parameter.Schema;
 
       var outputSchema = sysCommand.OutputSchema ?? AresSchemaBuilder.Entry(AresDataType.Unit).Build();
       var functionSymbol = new AresSystemFunctionSymbol(Guid.NewGuid().ToString(),

@@ -1,4 +1,6 @@
 ﻿using Ares.Datamodel.Scripting;
+using Ares.Datamodel;
+using AresScript;
 using AresCompletionItem = Ares.Datamodel.Scripting.CompletionItem;
 using CompletionItemKind = BlazorMonaco.Languages.CompletionItemKind;
 using MonacoCompletionItem = BlazorMonaco.Languages.CompletionItem;
@@ -18,8 +20,8 @@ public static class CompletionItemExtensions
     {
       LabelAsString = label,
       InsertText = insertText,
-      Detail = completionItem.Metadata.Detail ?? string.Empty,
-      DocumentationAsString = completionItem.Metadata.Documentation ?? string.Empty,
+      Detail = BuildDetail(completionItem),
+      DocumentationAsString = BuildDocumentation(completionItem),
       Kind = MapKind(completionItem.Metadata.Kind),
       FilterText = label,
       SortText = label,
@@ -31,6 +33,48 @@ public static class CompletionItemExtensions
     }
 
     return item;
+  }
+
+  private static string BuildDetail(AresCompletionItem completionItem)
+  {
+    var metadata = completionItem.Metadata;
+    if(metadata.ShapeCase != ScriptSymbolMetadata.ShapeOneofCase.FunctionShape)
+      return metadata.Detail ?? string.Empty;
+
+    var functionShape = metadata.FunctionShape;
+    var inputs = functionShape.InputSchema?.Fields.Select(field =>
+      $"{field.Key}{(field.Value.Optional ? "?" : string.Empty)}: {AresScriptSchemaFormatter.ToTypeHint(field.Value)}")
+      ?? [];
+    var signature = $"{completionItem.Label}({string.Join(", ", inputs)})";
+
+    var output = functionShape.OutputSchema;
+    if(output is not null && output.Type is not AresDataType.Unit and not AresDataType.UnspecifiedType)
+      signature += $" -> {AresScriptSchemaFormatter.ToTypeHint(output)}";
+
+    return signature;
+  }
+
+  private static string BuildDocumentation(AresCompletionItem completionItem)
+  {
+    var documentation = completionItem.Metadata.Documentation?.Trim() ?? string.Empty;
+    var functionShape = completionItem.Metadata.FunctionShape;
+    if(completionItem.Metadata.ShapeCase != ScriptSymbolMetadata.ShapeOneofCase.FunctionShape
+      || functionShape.InputSchema is null)
+    {
+      return documentation;
+    }
+
+    var parameterDocumentation = functionShape.InputSchema.Fields
+      .Where(field => !string.IsNullOrWhiteSpace(field.Value.Description))
+      .Select(field => $"- **{field.Key}**: {field.Value.Description}")
+      .ToArray();
+    if(parameterDocumentation.Length == 0)
+      return documentation;
+
+    var arguments = string.Join("\n", parameterDocumentation);
+    return string.IsNullOrWhiteSpace(documentation)
+      ? $"Arguments:\n{arguments}"
+      : $"{documentation}\n\nArguments:\n{arguments}";
   }
 
   private static CompletionItemKind MapKind(SymbolKind kind)
