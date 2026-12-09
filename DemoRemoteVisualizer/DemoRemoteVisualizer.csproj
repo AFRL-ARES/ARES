@@ -7,8 +7,9 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Grpc.AspNetCore" Version="2.80.0" />
-		<PackageReference Include="ARES.Datamodel" Version="0.40.0" />
+    <PackageReference Include="Grpc.AspNetCore" Version="2.85.0" />
+		<PackageReference Include="ARES.Datamodel" Version="0.43.0" />
+		<PackageReference Include="Grpc.Tools" Version="2.86.0" />
 	</ItemGroup>
 
 </Project>
