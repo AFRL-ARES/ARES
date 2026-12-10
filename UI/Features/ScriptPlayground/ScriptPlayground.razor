@@ -8,41 +8,52 @@
 @inject IMonacoHoverProvider HoverProvider
 
 <div class="script-playground">
-    <!-- Header with Title and Controls -->
     <div class="script-playground__header">
-        <div>
+        <div class="script-playground__heading">
+            <div class="script-playground__eyebrow"><i class="bi bi-terminal"></i> ARES SCRIPTING</div>
             <h3 class="script-playground__title">Script Playground</h3>
-            <p class="script-playground__subtitle">Write and execute ARES scripts</p>
+            <p class="script-playground__subtitle">Draft, inspect, and run scripts against your connected devices.</p>
         </div>
         
         <div class="script-playground__controls">
             @if (ViewModel?.ScriptRunning == true)
             {
-                <span class="script-playground__status running">Running</span>
+                <span class="script-playground__status running">
+                    <span class="script-playground__status-dot"></span> Running
+                </span>
                 <button class="btn btn-danger" @onclick="HandleStop">
                     <i class="bi bi-stop-fill"></i> Stop
                 </button>
             }
             else
             {
-                <span class="script-playground__status stopped">Stopped</span>
-                <button class="btn btn-outline-secondary" @onclick="HandleSummary">
-                    <i class="bi bi-list-ul"></i> Summarize
-                </button>
-                <button class="btn btn-success" @onclick="HandleStart">
-                    <i class="bi bi-play-fill"></i> Start
-                </button>
+                <span class="script-playground__status stopped">
+                    <span class="script-playground__status-dot"></span> Ready
+                </span>
+                <div class="script-playground__button-group">
+                    <button class="btn btn-outline-secondary" @onclick="HandleSummary">
+                        <i class="bi bi-list-ul"></i> Summarize
+                    </button>
+                    <button class="btn btn-success" @onclick="HandleStart">
+                        <i class="bi bi-play-fill"></i> Run script
+                    </button>
+                </div>
             }
         </div>
     </div>
 
     <!-- Body with Editor and Output Side by Side -->
     <div class="script-playground__body">
-        <!-- Script Editor Pane -->
         <div class="script-playground__pane script-playground__editor">
             <div class="script-playground__pane-header">
-                <i class="bi bi-code-slash"></i>
-                <span>Script Editor</span>
+                <div class="script-playground__pane-title">
+                    <span class="script-playground__pane-icon"><i class="bi bi-code-slash"></i></span>
+                    <span>Script editor</span>
+                </div>
+                <div class="script-playground__pane-meta">
+                    <span class="script-playground__chip">ARES</span>
+                    <span class="script-playground__hint">Hover for help · Ctrl+Space for hints</span>
+                </div>
             </div>
             <div class="script-playground__pane-body">
                 <ScriptEditor CompletionProvider="@CompletionProvider"
@@ -53,24 +64,44 @@
             </div>
         </div>
 
-        <!-- Output Pane -->
         <div class="script-playground__pane script-playground__output">
             <div class="script-playground__pane-header">
-                <i class="bi bi-terminal"></i>
-                <span>Execution</span>
+                <div class="script-playground__pane-title">
+                    <span class="script-playground__pane-icon"><i class="bi bi-activity"></i></span>
+                    <span>Execution</span>
+                </div>
+                <span class="script-playground__live-label">Live output</span>
             </div>
             <div class="script-playground__pane-body">
-                <div class="script-playground__tabs">
+                <div class="script-playground__tabs" role="tablist">
                     <button
                         class="script-playground__tab-button @(_activeTab == "output" ? "active" : "")"
+                        role="tab"
+                        aria-selected="@(_activeTab == "output")"
                         @onclick='() => _activeTab = "output"'>
-                        Output
+                        <i class="bi bi-terminal"></i> Output
+                        @if (_outputLines.Count > 0)
+                        {
+                            <span class="script-playground__tab-count">@_outputLines.Count</span>
+                        }
                     </button>
                     <button
                         class="script-playground__tab-button @(_activeTab == "summary" ? "active" : "")"
+                        role="tab"
+                        aria-selected="@(_activeTab == "summary")"
                         @onclick='() => _activeTab = "summary"'>
-                        Summary
+                        <i class="bi bi-diagram-3"></i> Summary
+                        @if (_summaryRows.Count > 0)
+                        {
+                            <span class="script-playground__tab-count">@_summaryRows.Count</span>
+                        }
                     </button>
+                    @if (_outputLines.Count > 0)
+                    {
+                        <button class="script-playground__clear-button" title="Clear output" @onclick="ClearOutput">
+                            <i class="bi bi-trash3"></i>
+                        </button>
+                    }
                 </div>
 
                 @if (_activeTab == "output")
@@ -209,6 +240,12 @@
 	{
 		if (ViewModel == null) return;
 		await ViewModel.StopScript();
+	}
+
+	private void ClearOutput()
+	{
+		_outputLines.Clear();
+		StateHasChanged();
 	}
 
 	private async Task HandleSummary()
