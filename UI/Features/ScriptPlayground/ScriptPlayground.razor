@@ -10,7 +10,6 @@
 <div class="script-playground">
     <div class="script-playground__header">
         <div class="script-playground__heading">
-            <div class="script-playground__eyebrow"><i class="bi bi-terminal"></i> ARES SCRIPTING</div>
             <h3 class="script-playground__title">Script Playground</h3>
             <p class="script-playground__subtitle">Draft, inspect, and run scripts against your connected devices.</p>
         </div>
@@ -31,9 +30,6 @@
                     <span class="script-playground__status-dot"></span> Ready
                 </span>
                 <div class="script-playground__button-group">
-                    <button class="btn btn-outline-secondary" @onclick="HandleSummary">
-                        <i class="bi bi-list-ul"></i> Summarize
-                    </button>
                     <button class="btn btn-success" @onclick="HandleStart">
                         <i class="bi bi-play-fill"></i> Run script
                     </button>
@@ -47,11 +43,9 @@
         <div class="script-playground__pane script-playground__editor">
             <div class="script-playground__pane-header">
                 <div class="script-playground__pane-title">
-                    <span class="script-playground__pane-icon"><i class="bi bi-code-slash"></i></span>
                     <span>Script editor</span>
                 </div>
                 <div class="script-playground__pane-meta">
-                    <span class="script-playground__chip">ARES</span>
                     <span class="script-playground__hint">Hover for help · Ctrl+Space for hints</span>
                 </div>
             </div>
@@ -67,10 +61,8 @@
         <div class="script-playground__pane script-playground__output">
             <div class="script-playground__pane-header">
                 <div class="script-playground__pane-title">
-                    <span class="script-playground__pane-icon"><i class="bi bi-activity"></i></span>
                     <span>Execution</span>
                 </div>
-                <span class="script-playground__live-label">Live output</span>
             </div>
             <div class="script-playground__pane-body">
                 <div class="script-playground__tabs" role="tablist">
@@ -224,7 +216,7 @@
 
 	private async Task HandleStart()
 	{
-		if (_editor == null || ViewModel == null) return;
+		if(_editor == null || ViewModel == null) return;
 
 		// Clear previous output
 		_outputLines.Clear();
@@ -246,18 +238,6 @@
 	{
 		_outputLines.Clear();
 		StateHasChanged();
-	}
-
-	private async Task HandleSummary()
-	{
-		if (_editor == null || ViewModel == null) return;
-
-		_summaryRows.Clear();
-		_rowsByCallId.Clear();
-		_activeTab = "summary";
-
-		var script = await _editor.GetScript();
-		await ViewModel.BuildSummaryAsync(script);
 	}
 
 	protected override void Dispose(bool disposing)
@@ -343,9 +323,7 @@
   }
 
   private static int BuildTemplateKey(string functionId, string expression, int line, int column)
-  {
-    return HashCode.Combine(functionId, expression, line, column);
-  }
+    => HashCode.Combine(functionId, expression, line, column);
 
   private static string GetStatusClass(string status)
   {
@@ -360,19 +338,15 @@
 
   private IReadOnlyList<SummaryDisplayRow> BuildSummaryDisplayRows()
   {
-    var rowsByCallId = _summaryRows
-      .Where(row => !string.IsNullOrWhiteSpace(row.CallId))
-      .ToDictionary(row => row.CallId, row => row);
+    var rowsByCallId = _summaryRows.Where(row => !string.IsNullOrWhiteSpace(row.CallId)).ToDictionary(row => row.CallId, row => row);
 
     var childrenByParent = new Dictionary<string, List<SummaryRow>>();
-    foreach (var row in rowsByCallId.Values)
+    foreach(var row in rowsByCallId.Values)
     {
-      if (string.IsNullOrWhiteSpace(row.ParentCallId) || !rowsByCallId.ContainsKey(row.ParentCallId))
-      {
+      if(string.IsNullOrWhiteSpace(row.ParentCallId) || !rowsByCallId.ContainsKey(row.ParentCallId))
         continue;
-      }
 
-      if (!childrenByParent.TryGetValue(row.ParentCallId, out var children))
+      if(!childrenByParent.TryGetValue(row.ParentCallId, out var children))
       {
         children = new List<SummaryRow>();
         childrenByParent[row.ParentCallId] = children;
@@ -389,9 +363,7 @@
 
     var flattened = new List<SummaryDisplayRow>();
     foreach (var root in roots)
-    {
       AppendSummaryRow(root, 0, childrenByParent, flattened);
-    }
 
     return flattened;
   }
@@ -405,19 +377,13 @@
     flattened.Add(new SummaryDisplayRow(row, depth));
 
     if (string.IsNullOrWhiteSpace(row.CallId))
-    {
       return;
-    }
 
-    if (!childrenByParent.TryGetValue(row.CallId, out var children))
-    {
+    if(!childrenByParent.TryGetValue(row.CallId, out var children))
       return;
-    }
 
     foreach (var child in children.OrderBy(c => c.StartSequence).ThenBy(c => c.Order))
-    {
       AppendSummaryRow(child, depth + 1, childrenByParent, flattened);
-    }
   }
 
   private class OutputLine
@@ -444,4 +410,3 @@
 
   private sealed record SummaryDisplayRow(SummaryRow Row, int Depth);
 }
-
