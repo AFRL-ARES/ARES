@@ -21,17 +21,21 @@ internal static class WebApplicationExtensions
       });
     }
 
-    app.UseStatusCodePagesWithReExecute("/404");
+    app.UseWhen(
+      context => context.Request.ContentType?.StartsWith("application/grpc", StringComparison.OrdinalIgnoreCase) != true,
+      pages => pages.UseStatusCodePagesWithReExecute("/404"));
     app.UseHttpsRedirection();
     app.MapStaticAssets();
     app.UseRouting();
+    app.Services.GetRequiredService<BrowserGrpcAccess>().Use(app);
     app.UseAntiforgery();
   }
 
   public static void MapAresUiEndpoints(this WebApplication app)
   {
-    app.MapCoreAresServices();
-    app.MapAresServices();
+    var browserGrpc = app.Services.GetRequiredService<BrowserGrpcAccess>();
+    app.MapCoreAresServices(browserGrpc.ConfigureEndpoint);
+    app.MapAresServices(browserGrpc.ConfigureEndpoint);
     app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
 
     var appLifetime = app.Services.GetRequiredService<IHostApplicationLifetime>();

@@ -63,9 +63,13 @@ public class SilaDeviceManager : ISilaDeviceManager
 
   public async Task<SilaDevice?> Create(ServerData data)
   {
+    var deviceId = data.Config.Uuid.ToString();
+    if(_deviceRepo.FirstOrDefault(device => device.UniqueId == deviceId) is SilaDevice registered)
+      return registered;
+
     var newConfig = new SilaDeviceConfig()
     {
-      UniqueId = data.Config.Uuid.ToString(),
+      UniqueId = deviceId,
       ServerName = data.Config.Name,
       Description = data.Info.Description,
       Type = data.Info.Type,
@@ -75,14 +79,21 @@ public class SilaDeviceManager : ISilaDeviceManager
     };
 
     var newSilaDevice = ConfigToDevice(newConfig, data);
+    try
+    {
+      await newSilaDevice.Activate(CancellationToken.None);
+
+      await using var context = await _dbContextFactory.CreateDbContextAsync();
+      await context.SilaConfigs.AddAsync(newConfig);
+      await context.SaveChangesAsync();
+    }
+    catch
+    {
+      await newSilaDevice.DisposeAsync();
+      throw;
+    }
+
     _deviceRepo.AddOrUpdate(newSilaDevice);
-
-    await newSilaDevice.Activate(CancellationToken.None);
-
-    using var context = _dbContextFactory.CreateDbContext();
-    await context.SilaConfigs.AddAsync(newConfig);
-    await context.SaveChangesAsync();
-
     var monitor = new SilaDeviceMonitor(newSilaDevice, _loggerFactory.CreateLogger<SilaDeviceMonitor>());
     _monitors.Add(monitor);
 

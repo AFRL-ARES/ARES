@@ -19,7 +19,7 @@ internal class CommandTemplateEntityConfiguration : AresEntityTypeBaseConfigurat
       .HasForeignKey<DeviceCommand>("CommandTemplateId")
       .OnDelete(DeleteBehavior.Cascade);
     builder.OwnsOne(template => template.SystemCommand);
-    builder.OwnsOne(template => template.CustomCommandInvocation);
+    builder.OwnsOne(template => template.CustomCommandInvocation, invocation => invocation.Ignore(command => command.Requirement));
 
     builder.Navigation(template => template.DeviceCommand)
       .AutoInclude();

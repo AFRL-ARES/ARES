@@ -18,12 +18,26 @@ public class DeviceStateGetter : IDeviceStateGetter
 
   public async Task<IDictionary<string, TState[]>> GetStates<TState>(DeviceStateRequestFilter request, CancellationToken token) where TState : class, IDeviceState
   {
-    using var context = _dbContextFactory.CreateDbContext();
+    await using var context = await _dbContextFactory.CreateDbContextAsync(token);
     var stateQuery = await DeviceStateQueryBuilder.BuildQuery<TState>(request, context);
-    var stateMap = await stateQuery
-      .GroupBy(s => s.DeviceId)
-      .ToDictionaryAsync(g => _deviceRepo.First(d => d.UniqueId == g.Key).Name, g => g.ToArray(), token);
+    var stateGroups = await stateQuery.GroupBy(state => state.DeviceId).ToArrayAsync(token);
+    var namesById = _deviceRepo.GetAll().ToDictionary(device => device.UniqueId, device => device.Name);
+    var stateMap = new Dictionary<string, TState[]>();
 
+    foreach(var group in stateGroups)
+    {
+      token.ThrowIfCancellationRequested();
+      var id = group.Key ?? "";
+      var name = namesById.TryGetValue(id, out var registeredName) && !string.IsNullOrWhiteSpace(registeredName)
+        ? registeredName : string.IsNullOrEmpty(id) ? "Unknown device" : id;
+      var states = group.ToArray();
+      if(stateMap.TryAdd(name, states))
+        continue;
+
+      var disambiguatedName = $"{name} ({id})";
+      for(var suffix = 2; !stateMap.TryAdd(disambiguatedName, states); suffix++)
+        disambiguatedName = $"{name} ({id}, {suffix})";
+    }
     return stateMap;
   }
 }

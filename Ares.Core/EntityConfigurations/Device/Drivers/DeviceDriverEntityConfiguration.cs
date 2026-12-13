@@ -8,5 +8,8 @@ public class DeviceDriverEntityConfiguration : AresEntityTypeBaseConfiguration<D
   public override void Configure(EntityTypeBuilder<DriverInfo> builder)
   {
     base.Configure(builder);
+    // The API reads these metadata fields from the active driver's manifest.
+    builder.Ignore(driver => driver.ConnectionType);
+    builder.Ignore(driver => driver.SettingsSchema);
   }
 }

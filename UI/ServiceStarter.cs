@@ -13,7 +13,7 @@ using UI.Application.Devices.Repos;
 using UI.Application.Notifications;
 using UI.Application.Settings;
 using UI.Infrastructure.Devices;
-using UI.Infrastructure.Startup;
+using Ares.Core.Grpc;
 
 namespace UI;
 

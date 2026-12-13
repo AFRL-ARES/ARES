@@ -1,4 +1,5 @@
 using Ares.Core.Device.Repos;
+using Ares.Core.Resources;
 using Ares.Services;
 using Google.Protobuf.WellKnownTypes;
 using Grpc.Core;
@@ -31,7 +32,16 @@ public class AresDriverService : AresDeviceDriverService.AresDeviceDriverService
         DriverId = driver.UniqueId,
         DisplayName = driver.Manifest.DeviceTypeName,
         Version = driver.Manifest.Version,
-        FileSizeBytes = driver.DriverSize
+        FileSizeBytes = driver.DriverSize,
+        SettingsSchema = driver.DriverSettings,
+        ConnectionType = driver.ConnectionType switch
+        {
+          ConnectionType.Serial => DriverConnectionType.Serial,
+          ConnectionType.USB => DriverConnectionType.Usb,
+          ConnectionType.Ethernet => DriverConnectionType.Ethernet,
+          ConnectionType.Other => DriverConnectionType.Other,
+          _ => DriverConnectionType.Unspecified
+        }
       });
     }
 
