@@ -4,7 +4,7 @@ using System.Text;
 
 namespace AresScript;
 
-internal static class AresScriptSchemaFormatter
+public static class AresScriptSchemaFormatter
 {
   public static string ToTypeHint(AresValueSchema schema)
   {

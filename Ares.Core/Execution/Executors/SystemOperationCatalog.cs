@@ -62,16 +62,8 @@ public static class SystemOperationCatalog
   public static SystemOperationDefinition? Find(SystemOperation operation)
     => _definitions.FirstOrDefault(definition => definition.Operation == operation);
 
-  private static SystemOperationDefinition CreateSleepDefinition(
-    SystemOperation operation,
-    string displayName,
-    string description)
-    => new(
-      operation,
-      displayName,
-      description,
-      [CreateParameter("Duration", AresDataType.Number)],
-      null);
+  private static SystemOperationDefinition CreateSleepDefinition(SystemOperation operation, string displayName, string description)
+    => new(operation, displayName, description, [CreateParameter("Duration", AresDataType.Number)], null);
 
   private static ParameterMetadata CreateParameter(string name, AresDataType type)
     => new()

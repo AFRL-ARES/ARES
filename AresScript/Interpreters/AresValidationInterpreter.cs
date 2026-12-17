@@ -1364,7 +1364,7 @@ public sealed class AresValidationInterpreter : AresLangBaseVisitor<Task>
   private void ValidateArithmeticExpression(AresLangParser.ExpressionContext expression, string message)
   {
     var schema = _typeInference.Visit(expression);
-    if(schema.Type is AresDataType.Any or AresDataType.UnspecifiedType or AresDataType.Number or AresDataType.Quantity)
+    if(schema.Type is AresDataType.Any or AresDataType.UnspecifiedType or AresDataType.Number or AresDataType.Float or AresDataType.Int or AresDataType.Quantity)
     {
       return;
     }
@@ -1378,7 +1378,7 @@ public sealed class AresValidationInterpreter : AresLangBaseVisitor<Task>
   private void ValidateNumericExpression(AresLangParser.ExpressionContext expression, string message)
   {
     var schema = _typeInference.Visit(expression);
-    if(schema.Type is AresDataType.Any or AresDataType.UnspecifiedType or AresDataType.Number)
+    if(schema.Type is AresDataType.Any or AresDataType.UnspecifiedType or AresDataType.Number or AresDataType.Float or AresDataType.Int)
     {
       return;
     }
@@ -1407,9 +1407,9 @@ public sealed class AresValidationInterpreter : AresLangBaseVisitor<Task>
         return;
       }
 
-    if(leftSchema.Type == AresDataType.Number)
+    if(leftSchema.Type is AresDataType.Number or AresDataType.Float or AresDataType.Int)
     {
-      if(rightSchema.Type is AresDataType.Any or AresDataType.UnspecifiedType or AresDataType.Number)
+      if(rightSchema.Type is AresDataType.Any or AresDataType.UnspecifiedType or AresDataType.Number or AresDataType.Float or AresDataType.Int)
       {
         return;
       }
@@ -1437,7 +1437,7 @@ public sealed class AresValidationInterpreter : AresLangBaseVisitor<Task>
       return;
     }
 
-    if(allowRightNumberForQuantityLeft && rightSchema.Type == AresDataType.Number)
+    if(allowRightNumberForQuantityLeft && rightSchema.Type is AresDataType.Number or AresDataType.Float or AresDataType.Int)
     {
       return;
     }
