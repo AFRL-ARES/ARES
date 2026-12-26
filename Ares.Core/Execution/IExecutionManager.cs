@@ -47,6 +47,11 @@ public interface IExecutionManager
   void Stop();
 
   /// <summary>
+  /// Stops the campaign right away without running its closeout script
+  /// </summary>
+  void EmergencyStop();
+
+  /// <summary>
   /// Pauses the campaign execution.
   /// Does not guarantee that the currently running command will immediately pause as that depends on its pausing
   /// implementation

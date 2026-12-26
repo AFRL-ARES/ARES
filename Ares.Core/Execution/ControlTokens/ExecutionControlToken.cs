@@ -31,4 +31,7 @@ public readonly struct ExecutionControlToken
   {
     _tokenSource.Pause();
   }
+
+  public ExecutionControlTokenSource CreateCloseoutTokenSource()
+    => _tokenSource.CreateCloseoutTokenSource();
 }

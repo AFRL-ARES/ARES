@@ -21,6 +21,7 @@ using Ares.Datamodel.Device;
 using Ares.Datamodel.Extensions;
 using Ares.Datamodel.Planning;
 using Ares.Datamodel.Templates;
+using Ares.Device;
 using Google.Protobuf.WellKnownTypes;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -39,12 +40,16 @@ internal class CampaignExecutorTests
   private Mock<IPlanningHelper> _planningHelper;
   private Mock<ISystemSettingsManager> _settingsManager;
   private Mock<IExecutionSafetyManager> _safetyManager;
+  private Mock<INotifier> _notifier;
+  private List<Mock<IAresDevice>> _safeModeDevices;
   private CampaignComposer _campaignComposer;
+  private List<IExecutionSummaryHandler> _summaryHandlers;
 
   [SetUp]
   public void SetUp()
   {
-    var notifier = Mock.Of<INotifier>();
+    _notifier = new Mock<INotifier>();
+    var notifier = _notifier.Object;
     _analyzerRepo = new AnalyzerRepo();
     _replyAnalyzer = new TestReplyAnalyzer();
     _analyzerRepo.AddAnalyzer(_replyAnalyzer);
@@ -78,7 +83,11 @@ internal class CampaignExecutorTests
     _safetyManager = new Mock<IExecutionSafetyManager>();
     _safetyManager.Setup(manager => manager.EnterSafeMode()).ReturnsAsync(true);
 
-    _deviceProvider = new Mock<IAresDeviceProvider>().Object;
+    var deviceProvider = new Mock<IAresDeviceProvider>();
+    deviceProvider.Setup(provider => provider.GetAllDevices()).Returns(() => _safeModeDevices.Select(device => device.Object).ToList());
+    _deviceProvider = deviceProvider.Object;
+    _safeModeDevices = [];
+    _summaryHandlers = [];
 
     var dbOptions = new DbContextOptionsBuilder<CoreDatabaseContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options;
     var dbContextFactory = new Mock<IDbContextFactory<CoreDatabaseContext>>();
@@ -118,7 +127,7 @@ internal class CampaignExecutorTests
       experimentComposer,
       _planningHelper.Object,
       executionReporter,
-      [],
+      _summaryHandlers,
       [],
       [],
       _analyzerRepo,
@@ -302,6 +311,264 @@ internal class CampaignExecutorTests
       Assert.That(executor.Status.State, Is.EqualTo(ExecutionState.Failed));
       Assert.That(summary.CloseoutExecutionSummary, Is.Not.Null);
     });
+  }
+
+  [Test]
+  public async Task Successful_Closeout_Does_Not_Enter_Safe_Mode()
+  {
+    var device = AddSafeModeDevice("Furnace");
+    var executor = CreateExecutor(CreateCampaignWithCloseout());
+
+    await executor.Execute(new ExecutionControlTokenSource().Token);
+
+    Assert.That(executor.Status.State, Is.EqualTo(ExecutionState.Succeeded));
+    device.Verify(value => value.EnterSafeMode(It.IsAny<CancellationToken>()), Times.Never);
+  }
+
+  [Test]
+  public async Task Failed_Closeout_Command_Fails_Campaign_And_Enters_Safe_Mode()
+  {
+    var template = CreateCampaignWithCloseout();
+    UseDeviceResults(SuccessfulResults(CountCommands(template.ExperimentTemplate)), FailedResult());
+    var device = AddSafeModeDevice("Furnace");
+    var executor = CreateExecutor(template);
+
+    var summary = await executor.Execute(new ExecutionControlTokenSource().Token);
+
+    Assert.Multiple(() =>
+    {
+      Assert.That(executor.Status.State, Is.EqualTo(ExecutionState.Failed));
+      Assert.That(summary.ExperimentSummaries, Has.Count.EqualTo(1));
+      Assert.That(summary.CloseoutExecutionSummary.StepSummaries.SelectMany(step => step.CommandSummaries).Any(command => !command.Result.Success));
+    });
+    device.Verify(value => value.EnterSafeMode(It.IsAny<CancellationToken>()), Times.Once);
+  }
+
+  [Test]
+  public async Task Closeout_That_Cannot_Be_Composed_Fails_Campaign_And_Enters_Safe_Mode()
+  {
+    var template = CreateCampaignWithCloseout();
+    template.CloseoutTemplate.StepTemplates[0].CommandTemplates[0].DeviceCommand.Metadata.DeviceId = "missing-device";
+    var device = AddSafeModeDevice("Furnace");
+    var executor = CreateExecutor(template);
+
+    await executor.Execute(new ExecutionControlTokenSource().Token);
+
+    Assert.That(executor.Status.State, Is.EqualTo(ExecutionState.Failed));
+    device.Verify(value => value.EnterSafeMode(It.IsAny<CancellationToken>()), Times.Once);
+  }
+
+  [Test]
+  public async Task Unreachable_Device_Does_Not_Keep_Others_From_Entering_Safe_Mode()
+  {
+    var template = CreateCampaignWithCloseout();
+    UseDeviceResults(SuccessfulResults(CountCommands(template.ExperimentTemplate)), FailedResult());
+    var unreachable = AddSafeModeDevice("Offline Valve");
+    unreachable.Setup(value => value.EnterSafeMode(It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("offline"));
+    var reachable = AddSafeModeDevice("Furnace");
+    var executor = CreateExecutor(template);
+
+    await executor.Execute(new ExecutionControlTokenSource().Token);
+
+    Assert.That(executor.Status.State, Is.EqualTo(ExecutionState.Failed));
+    reachable.Verify(value => value.EnterSafeMode(It.IsAny<CancellationToken>()), Times.Once);
+    _notifier.Verify(value => value.Notify("Safe Mode Failed!", It.Is<string>(message => message.Contains("Offline Valve")), NotificationSeverityEnum.Error), Times.Once);
+  }
+
+  [Test]
+  public async Task Device_That_Never_Answers_Does_Not_Keep_Failed_Campaign_Running()
+  {
+    var template = CreateCampaignWithCloseout();
+    UseDeviceResults(SuccessfulResults(CountCommands(template.ExperimentTemplate)), FailedResult());
+    var silent = AddSafeModeDevice("Silent Valve");
+    silent.Setup(value => value.EnterSafeMode(It.IsAny<CancellationToken>())).Returns(new TaskCompletionSource().Task);
+    var executor = CreateExecutor(template);
+
+    await executor.Execute(new ExecutionControlTokenSource().Token).WaitAsync(TimeSpan.FromSeconds(30));
+
+    Assert.That(executor.Status.State, Is.EqualTo(ExecutionState.Failed));
+    _notifier.Verify(value => value.Notify("Safe Mode Failed!", It.Is<string>(message => message.Contains("Silent Valve")), NotificationSeverityEnum.Error), Times.Once);
+  }
+
+  [Test]
+  public async Task Failing_Notification_Does_Not_Keep_Devices_From_Entering_Safe_Mode()
+  {
+    var template = CreateCampaignWithCloseout();
+    UseDeviceResults(SuccessfulResults(CountCommands(template.ExperimentTemplate)), FailedResult());
+    _notifier.Setup(value => value.Notify("Closeout Script Failed!", It.IsAny<string>(), It.IsAny<NotificationSeverityEnum>()))
+      .ThrowsAsync(new InvalidOperationException("notification service offline"));
+    var device = AddSafeModeDevice("Furnace");
+    var executor = CreateExecutor(template);
+
+    await executor.Execute(new ExecutionControlTokenSource().Token);
+
+    Assert.That(executor.Status.State, Is.EqualTo(ExecutionState.Failed));
+    device.Verify(value => value.EnterSafeMode(It.IsAny<CancellationToken>()), Times.Once);
+  }
+
+  [Test]
+  public async Task Stopped_Campaign_Still_Runs_Closeout_Commands()
+  {
+    var (summary, state) = await StopWhileWaitingForDecision(source => source.Cancel());
+
+    Assert.Multiple(() =>
+    {
+      Assert.That(state, Is.EqualTo(ExecutionState.Failed));
+      Assert.That(summary.CloseoutExecutionSummary.StepSummaries.SelectMany(step => step.CommandSummaries).Count(command => command.Result.Success), Is.EqualTo(1));
+    });
+  }
+
+  [Test]
+  public async Task Campaign_Stopped_While_Paused_Still_Runs_Closeout_Commands()
+  {
+    var (summary, _) = await StopWhileWaitingForDecision(source =>
+    {
+      source.Pause();
+      source.Cancel();
+    });
+
+    Assert.That(summary.CloseoutExecutionSummary.StepSummaries, Has.Count.EqualTo(1));
+  }
+
+  [Test]
+  public async Task Emergency_Stop_During_Closeout_Fails_Campaign()
+  {
+    var device = AddSafeModeDevice("Furnace");
+    var (executor, execution, source) = await PauseBeforeCloseout();
+
+    source.Abort();
+    var summary = await execution.WaitAsync(TimeSpan.FromSeconds(5));
+
+    // The emergency stop itself puts the devices in safe mode
+    device.Verify(value => value.EnterSafeMode(It.IsAny<CancellationToken>()), Times.Never);
+
+    Assert.Multiple(() =>
+    {
+      Assert.That(executor.Status.State, Is.EqualTo(ExecutionState.Failed));
+      Assert.That(summary.CloseoutExecutionSummary.StepSummaries.SelectMany(step => step.CommandSummaries).Any(command => command.Result is { Success: true }), Is.False);
+    });
+  }
+
+  [Test]
+  public async Task Emergency_Stop_While_Closeout_Results_Are_Saved_Fails_Campaign()
+  {
+    var source = new ExecutionControlTokenSource();
+    var savedSummaries = 0;
+    var handler = new Mock<IExecutionSummaryHandler>();
+    handler.Setup(value => value.Handle(It.IsAny<ExperimentExecutionSummary>()))
+      .Callback(() =>
+      {
+        // The experiment is saved first, the closeout second
+        if(++savedSummaries == 2)
+          source.Abort();
+      })
+      .Returns(Task.CompletedTask);
+    _summaryHandlers.Add(handler.Object);
+    var executor = CreateExecutor(CreateCampaignWithCloseout());
+
+    await executor.Execute(source.Token);
+
+    Assert.Multiple(() =>
+    {
+      Assert.That(savedSummaries, Is.EqualTo(2));
+      Assert.That(executor.Status.State, Is.EqualTo(ExecutionState.Failed));
+    });
+  }
+
+  [Test]
+  public async Task Stop_Resumes_A_Paused_Closeout()
+  {
+    var (executor, execution, source) = await PauseBeforeCloseout();
+
+    source.Cancel();
+    var summary = await execution.WaitAsync(TimeSpan.FromSeconds(5));
+
+    Assert.Multiple(() =>
+    {
+      Assert.That(executor.Status.State, Is.EqualTo(ExecutionState.Succeeded));
+      Assert.That(summary.CloseoutExecutionSummary.StepSummaries, Has.Count.EqualTo(1));
+    });
+  }
+
+  /// <summary>
+  /// Runs a campaign and pauses it right before the first closeout command.
+  /// </summary>
+  private async Task<(ICampaignExecutor Executor, Task<CampaignExecutionSummary> Execution, ExecutionControlTokenSource Source)> PauseBeforeCloseout()
+  {
+    var executor = CreateExecutor(CreateCampaignWithCloseout());
+    var source = new ExecutionControlTokenSource();
+    var pausedInCloseout = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var pauseRequested = false;
+    _executionReportStore.CampaignStatusObservable.Subscribe(status =>
+    {
+      if(status is null || !status.ExperimentExecutionStatuses.Any(experiment => experiment.IsCloseout))
+        return;
+
+      if(!pauseRequested)
+      {
+        pauseRequested = true;
+        source.Pause();
+      }
+
+      if(status.State == ExecutionState.Paused)
+        pausedInCloseout.TrySetResult();
+    });
+
+    var execution = executor.Execute(source.Token);
+    await pausedInCloseout.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    return (executor, execution, source);
+  }
+
+  [Test]
+  public async Task Emergency_Stop_Does_Not_Run_Closeout_Commands()
+  {
+    var (summary, state) = await StopWhileWaitingForDecision(source => source.Abort());
+
+    Assert.Multiple(() =>
+    {
+      Assert.That(state, Is.EqualTo(ExecutionState.Failed));
+      Assert.That(summary.CloseoutExecutionSummary.StepSummaries, Is.Empty);
+    });
+  }
+
+  private async Task<(CampaignExecutionSummary Summary, ExecutionState State)> StopWhileWaitingForDecision(Action<ExecutionControlTokenSource> stop)
+  {
+    UseDeviceResults(FailedResult());
+    ConfigureErrorHandling(ErrorHandling.PromptUser);
+    var executor = CreateExecutor(CreateCampaignWithCloseout(), addStopCondition: false);
+    var controlTokenSource = new ExecutionControlTokenSource();
+    var waitingForDecision = ObserveState(ExecutionState.WaitingForUserDecision);
+
+    var execution = executor.Execute(controlTokenSource.Token);
+    await waitingForDecision.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    stop(controlTokenSource);
+    var summary = await execution.WaitAsync(TimeSpan.FromSeconds(5));
+    return (summary, executor.Status.State);
+  }
+
+  private CampaignTemplate CreateCampaignWithCloseout()
+  {
+    var template = TestCampaignProvider.GetSampleCampaignTemplate(_replyAnalyzer);
+    var command = template.ExperimentTemplate.StepTemplates[0].CommandTemplates[0].Clone();
+    command.UniqueId = Guid.NewGuid().ToString();
+    command.OutputVarName = "";
+    var step = new StepTemplate { UniqueId = Guid.NewGuid().ToString(), Name = "Shut down" };
+    step.CommandTemplates.Add(command);
+    template.CloseoutTemplate = CreateEmptyTemplate("Closeout");
+    template.CloseoutTemplate.StepTemplates.Add(step);
+    return template;
+  }
+
+  private static int CountCommands(ExperimentTemplate template)
+    => template.StepTemplates.Sum(step => step.CommandTemplates.Count);
+
+  private Mock<IAresDevice> AddSafeModeDevice(string name)
+  {
+    var device = new Mock<IAresDevice>();
+    device.SetupGet(value => value.Name).Returns(name);
+    device.Setup(value => value.EnterSafeMode(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+    _safeModeDevices.Add(device);
+    return device;
   }
 
   private ICampaignExecutor CreateExecutor(CampaignTemplate template = null, int stopAfterExperiments = 1, bool addStopCondition = true)
