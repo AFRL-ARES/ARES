@@ -18,6 +18,7 @@ using Ares.Datamodel;
 using Ares.Datamodel.Analyzing;
 using Ares.Datamodel.Planning;
 using Ares.Datamodel.Templates;
+using Ares.Device;
 using Google.Protobuf.WellKnownTypes;
 using Microsoft.Extensions.Logging;
 using System.Reactive.Linq;
@@ -31,6 +32,7 @@ public class CampaignExecutor : ICampaignExecutor
   private readonly ISubject<CampaignExecutionStatus> _executionStatusSubject;
   private readonly ICommandComposer<ExperimentTemplate, ExperimentExecutor> _experimentComposer;
   private readonly IPlanningHelper _planningHelper;
+  private static readonly TimeSpan SafeModeTimeout = TimeSpan.FromSeconds(10);
   private readonly IEnumerable<IExecutionSummaryHandler> _summaryHandlers;
   private readonly INotifier _notifier;
   private readonly ILogger _logger;
@@ -134,10 +136,13 @@ public class CampaignExecutor : ICampaignExecutor
       var executionSuccess = loopOutcome == ExperimentLoopOutcome.Succeeded;
 
       _logger.LogDebug("The campaign loop is now finished. Moving onto the closeout script.");
-      var closeoutResult = await ExecuteCloseout(analyses, experimentSummaries, token, executionSuccess);
+      using var closeoutTokenSource = token.CreateCloseoutTokenSource();
+      var closeoutResult = await ExecuteCloseout(analyses, experimentSummaries, closeoutTokenSource.Token);
       closeoutSummary = closeoutResult.Summary;
 
-      await ReportFinalStatus(executionSuccess);
+      // Only an emergency stop cancels the closeout
+      var aborted = closeoutTokenSource.Token.IsCancelled;
+      await ReportFinalStatus(executionSuccess && closeoutResult.Success && !aborted);
     }
     catch(Exception ex)
     {
@@ -697,23 +702,76 @@ public class CampaignExecutor : ICampaignExecutor
     return (true, true);
   }
 
-  private async Task<(bool Success, ExperimentExecutionSummary Summary)> ExecuteCloseout(List<AnalysisResponse> analyses, List<ExperimentExecutionSummary> experimentSummaries, ExecutionControlToken token, bool executionSuccess)
+  private async Task<(bool Success, ExperimentExecutionSummary Summary)> ExecuteCloseout(List<AnalysisResponse> analyses, List<ExperimentExecutionSummary> experimentSummaries, ExecutionControlToken token)
   {
     _logger.LogInformation("Closeout template is set. Running the closeout script.");
-    var closeoutExecutorResult = await GenerateExperimentExecutor(Template.CloseoutTemplate, analyses, experimentSummaries.Select(es => es.ExperimentOverview), token.CancellationToken);
-    if(closeoutExecutorResult?.ErrorString is not null || closeoutExecutorResult?.ExperimentExecutor is null)
+    ExperimentExecutionSummary closeoutSummary;
+
+    try
     {
-      await _notifier.Notify("Closeout Script Failed!", closeoutExecutorResult?.ErrorString ?? "Unknown Closeout Script Failure", NotificationSeverityEnum.Error);
-      _logger.LogError("Closeout script failed: {Error}", closeoutExecutorResult?.ErrorString ?? "Unknown error");
-      throw new CloseoutScriptFailedException(closeoutExecutorResult?.ErrorString ?? "Closeout failed, but no reason for failure was provided.");
+      var closeoutExecutorResult = await GenerateExperimentExecutor(Template.CloseoutTemplate, analyses, experimentSummaries.Select(es => es.ExperimentOverview), token.CancellationToken);
+      if(closeoutExecutorResult.ErrorString is not null || closeoutExecutorResult.ExperimentExecutor is null)
+        throw new CloseoutScriptFailedException(closeoutExecutorResult.ErrorString ?? "Closeout failed, but no reason for failure was provided.");
+
+      closeoutSummary = await ExecuteTemplate(closeoutExecutorResult.ExperimentExecutor, false, true, token);
+    }
+    catch(Exception e)
+    {
+      // An emergency stop puts the devices in safe mode itself
+      if(!token.IsCancelled)
+        await HandleCloseoutFailure(e.Message);
+
+      return (false, new ExperimentExecutionSummary());
     }
 
-    var closeoutSummary = await ExecuteTemplate(closeoutExecutorResult.ExperimentExecutor, false, true, token);
+    var failedCommand = closeoutSummary.StepSummaries
+      .SelectMany(step => step.CommandSummaries)
+      .FirstOrDefault(command => command.Result is not { Success: true });
+
+    if(failedCommand is not null && !token.IsCancelled)
+      await HandleCloseoutFailure($"The closeout command {failedCommand.CommandName} failed. {failedCommand.Result?.Error}");
+
     closeoutSummary.ResultOutputPath = AresEnvironment.AresEnvironment.GetEnvironmentVariable(VariableType.CampaignMiscFolder);
     if(Template.CloseoutTemplate.StepTemplates.Any())
       await PostExperimentExecution(closeoutSummary);
     _logger.LogDebug("Closeout template finished running");
-    return (executionSuccess, closeoutSummary);
+    return (failedCommand is null, closeoutSummary);
+  }
+
+  /// <summary>
+  /// Puts every device into safe mode after a failed closeout, so lab equipment isn't left in a potentially dangerous state.
+  /// A device that can't be reached must not keep the remaining devices from entering safe mode.
+  /// </summary>
+  private async Task HandleCloseoutFailure(string reason)
+  {
+    _logger.LogError("Closeout script failed, entering safe mode: {Reason}", reason);
+
+    // Safe mode goes first, so a failing notification can't get in its way
+    var results = await Task.WhenAll(_deviceProvider.GetAllDevices().Select(async device => (device.Name, Success: await TryEnterSafeMode(device))));
+    var unreachableDevices = results.Where(result => !result.Success).Select(result => result.Name).ToList();
+
+    await _notifier.Notify("Closeout Script Failed!", reason, NotificationSeverityEnum.Error);
+
+    if(unreachableDevices.Count == 0)
+      await _notifier.Notify("Safe Mode Requested", "ARES failed to execute its closeout script. To avoid leaving lab equipment in a potentially dangerous state, every device was told to enter safe mode. Check the log for devices that didn't respond.", NotificationSeverityEnum.Warning);
+
+    else
+      await _notifier.Notify("Safe Mode Failed!", $"ARES failed to execute its closeout script, and these devices could not enter safe mode: {string.Join(", ", unreachableDevices)}. Check them manually.", NotificationSeverityEnum.Error);
+  }
+
+  private async Task<bool> TryEnterSafeMode(IAresDevice device)
+  {
+    try
+    {
+      // A device that never answers must not keep the campaign from ending
+      await device.EnterSafeMode().WaitAsync(SafeModeTimeout);
+      return true;
+    }
+    catch(Exception e)
+    {
+      _logger.LogError("Device {Device} failed to enter safe mode: {Error}", device.Name, e.Message);
+      return false;
+    }
   }
 
   private async Task ReportFinalStatus(bool executionSuccess)

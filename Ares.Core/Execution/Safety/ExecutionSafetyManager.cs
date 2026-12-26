@@ -27,7 +27,7 @@ public class ExecutionSafetyManager : IExecutionSafetyManager
       foreach(var device in _deviceRepo)
         deviceSafeModeTasks.Add(device.EnterSafeMode());
 
-      _executionManager.Stop();
+      _executionManager.EmergencyStop();
       await Task.WhenAll(deviceSafeModeTasks);
       _logger.LogCritical("Successfully Put All Devices Into Safe Mode!");
       return true;
