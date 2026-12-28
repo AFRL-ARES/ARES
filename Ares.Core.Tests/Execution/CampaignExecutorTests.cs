@@ -522,6 +522,8 @@ internal class CampaignExecutorTests
   [Test]
   public async Task Emergency_Stop_Does_Not_Run_Closeout_Commands()
   {
+    var handler = new Mock<IExecutionSummaryHandler>();
+    _summaryHandlers.Add(handler.Object);
     var (summary, state) = await StopWhileWaitingForDecision(source => source.Abort());
 
     Assert.Multiple(() =>
@@ -529,6 +531,73 @@ internal class CampaignExecutorTests
       Assert.That(state, Is.EqualTo(ExecutionState.Failed));
       Assert.That(summary.CloseoutExecutionSummary.StepSummaries, Is.Empty);
     });
+
+    // The closeout is skipped completely, so there is no closeout result to save
+    handler.Verify(value => value.Handle(It.IsAny<ExperimentExecutionSummary>()), Times.Never);
+  }
+
+  [TestCase(ErrorHandling.EnterSafeMode)]
+  [TestCase(ErrorHandling.PromptUser)]
+  public async Task Safe_Mode_After_Device_Error_Does_Not_Run_Closeout(ErrorHandling configuredHandling)
+  {
+    UseDeviceResults(FailedResult());
+    ConfigureErrorHandling(configuredHandling);
+    var handler = new Mock<IExecutionSummaryHandler>();
+    _summaryHandlers.Add(handler.Object);
+    var device = AddSafeModeDevice("Furnace");
+    var executor = CreateExecutor(CreateCampaignWithCloseout(), addStopCondition: false);
+    var waitingForDecision = ObserveState(ExecutionState.WaitingForUserDecision);
+
+    var execution = executor.Execute(new ExecutionControlTokenSource().Token);
+    if(configuredHandling == ErrorHandling.PromptUser)
+    {
+      await waitingForDecision.Task.WaitAsync(TimeSpan.FromSeconds(5));
+      executor.SubmitUserDecision(ErrorHandling.EnterSafeMode);
+    }
+
+    var summary = await execution.WaitAsync(TimeSpan.FromSeconds(5));
+
+    Assert.Multiple(() =>
+    {
+      Assert.That(executor.Status.State, Is.EqualTo(ExecutionState.Failed));
+      Assert.That(summary.CloseoutExecutionSummary.StepSummaries, Is.Empty);
+    });
+    device.Verify(value => value.EnterSafeMode(It.IsAny<CancellationToken>()), Times.Once);
+    handler.Verify(value => value.Handle(It.IsAny<ExperimentExecutionSummary>()), Times.Never);
+  }
+
+  [Test]
+  public async Task Decision_Made_As_Soon_As_Prompt_Shows_Is_Accepted()
+  {
+    UseDeviceResults(FailedResult());
+    ConfigureErrorHandling(ErrorHandling.PromptUser);
+    var device = AddSafeModeDevice("Furnace");
+    var executor = CreateExecutor(CreateCampaignWithCloseout(), addStopCondition: false);
+    _executionReportStore.CampaignStatusObservable
+      .Where(status => status?.State == ExecutionState.WaitingForUserDecision)
+      .Take(1)
+      .Subscribe(_ => executor.SubmitUserDecision(ErrorHandling.EnterSafeMode));
+
+    await executor.Execute(new ExecutionControlTokenSource().Token).WaitAsync(TimeSpan.FromSeconds(5));
+
+    device.Verify(value => value.EnterSafeMode(It.IsAny<CancellationToken>()), Times.Once);
+  }
+
+  [Test]
+  public async Task Safe_Mode_After_Device_Error_Reaches_Other_Devices_When_One_Fails()
+  {
+    UseDeviceResults(FailedResult());
+    ConfigureErrorHandling(ErrorHandling.EnterSafeMode);
+    var unreachable = AddSafeModeDevice("Offline Valve");
+    unreachable.Setup(value => value.EnterSafeMode(It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("offline"));
+    var reachable = AddSafeModeDevice("Furnace");
+    var executor = CreateExecutor(CreateCampaignWithCloseout(), addStopCondition: false);
+
+    await executor.Execute(new ExecutionControlTokenSource().Token).WaitAsync(TimeSpan.FromSeconds(5));
+
+    Assert.That(executor.Status.State, Is.EqualTo(ExecutionState.Failed));
+    reachable.Verify(value => value.EnterSafeMode(It.IsAny<CancellationToken>()), Times.Once);
+    _notifier.Verify(value => value.Notify("Safe Mode Failed!", It.Is<string>(message => message.Contains("Offline Valve")), NotificationSeverityEnum.Error), Times.Once);
   }
 
   private async Task<(CampaignExecutionSummary Summary, ExecutionState State)> StopWhileWaitingForDecision(Action<ExecutionControlTokenSource> stop)

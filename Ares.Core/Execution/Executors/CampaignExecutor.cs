@@ -135,14 +135,22 @@ public class CampaignExecutor : ICampaignExecutor
       var loopOutcome = await ExecuteExperimentLoop(campaignPath, analyses, experimentSummaries, token, startupResult.Summary);
       var executionSuccess = loopOutcome == ExperimentLoopOutcome.Succeeded;
 
-      _logger.LogDebug("The campaign loop is now finished. Moving onto the closeout script.");
+      // Only an emergency stop or safe mode cancels the closeout
       using var closeoutTokenSource = token.CreateCloseoutTokenSource();
-      var closeoutResult = await ExecuteCloseout(analyses, experimentSummaries, closeoutTokenSource.Token);
-      closeoutSummary = closeoutResult.Summary;
+      if(closeoutTokenSource.Token.IsCancelled)
+      {
+        _logger.LogInformation("The campaign loop is now finished. The closeout script was canceled and will not run.");
+        await ReportFinalStatus(false);
+      }
+      else
+      {
+        _logger.LogDebug("The campaign loop is now finished. Moving onto the closeout script.");
+        var closeoutResult = await ExecuteCloseout(analyses, experimentSummaries, closeoutTokenSource.Token);
+        closeoutSummary = closeoutResult.Summary;
 
-      // Only an emergency stop cancels the closeout
-      var aborted = closeoutTokenSource.Token.IsCancelled;
-      await ReportFinalStatus(executionSuccess && closeoutResult.Success && !aborted);
+        // The closeout can also be canceled while it runs
+        await ReportFinalStatus(executionSuccess && closeoutResult.Success && !closeoutTokenSource.Token.IsCancelled);
+      }
     }
     catch(Exception ex)
     {
@@ -519,15 +527,16 @@ public class CampaignExecutor : ICampaignExecutor
     if(errorHandling == ErrorHandling.PromptUser || cmdSummary.Result.StatusCode == CommandStatusCode.StatusUnspecified)
     {
       _logger.LogInformation("ARES encountered an error that requires a user decision: {Code}", cmdSummary.Result.StatusCode);
+
+      // Has to exist before the status is reported, or a quick decision would be lost
+      var decisionSource = new TaskCompletionSource<ErrorHandling>(TaskCreationOptions.RunContinuationsAsynchronously);
+      _userDecisionSource = decisionSource;
       ReportCampaignStatus(ExecutionState.WaitingForUserDecision);
 
       var msg = $"ARES encountered an error in command '{cmdSummary.CommandName}' and requires your decision on how to proceed. " +
         $"The error reported was: {cmdSummary.Result.Error}";
 
       await _notifier.Notify("User Decision Required!", msg, NotificationSeverityEnum.Warning);
-
-      var decisionSource = new TaskCompletionSource<ErrorHandling>(TaskCreationOptions.RunContinuationsAsynchronously);
-      _userDecisionSource = decisionSource;
 
       try
       {
@@ -556,12 +565,17 @@ public class CampaignExecutor : ICampaignExecutor
 
       case ErrorHandling.EnterSafeMode:
         ReportCampaignStatus(ExecutionState.EnteringSafeMode);
-        var connectedDevices = _deviceProvider.GetAllDevices();
 
-        foreach(var device in connectedDevices)
-          await device.EnterSafeMode();
+        // Same as the safe mode button: the closeout script must not send commands to devices that are in safe mode
+        token.Abort();
+        var failedDevices = await EnterSafeModeOnAllDevices();
 
-        await _notifier.Notify("Safe Mode Activated", "An ARES experiment has failed and based on your settings ARES has entered safe mode in response.", NotificationSeverityEnum.Error);
+        if(failedDevices.Count == 0)
+          await _notifier.Notify("Safe Mode Requested", "An ARES experiment has failed. ARES skipped the closeout script and tried to put every device in safe mode, but it can't confirm that all of them are safe. Check all devices manually, and see the log for any errors.", NotificationSeverityEnum.Error);
+
+        else
+          await _notifier.Notify("Safe Mode Failed!", $"An ARES experiment has failed, and these devices failed to enter safe mode or didn't answer: {string.Join(", ", failedDevices)}. Other devices may not be safe either. The closeout script was skipped. Check all devices manually, and see the log for details.", NotificationSeverityEnum.Error);
+
         return ExperimentPhase.Failed;
 
       case ErrorHandling.RetryCommand: // We handle command retries at the step execution level, so we end the campaign if it reaches this point
@@ -747,8 +761,7 @@ public class CampaignExecutor : ICampaignExecutor
     _logger.LogError("Closeout script failed, entering safe mode: {Reason}", reason);
 
     // Safe mode goes first, so a failing notification can't get in its way
-    var results = await Task.WhenAll(_deviceProvider.GetAllDevices().Select(async device => (device.Name, Success: await TryEnterSafeMode(device))));
-    var unreachableDevices = results.Where(result => !result.Success).Select(result => result.Name).ToList();
+    var unreachableDevices = await EnterSafeModeOnAllDevices();
 
     await _notifier.Notify("Closeout Script Failed!", reason, NotificationSeverityEnum.Error);
 
@@ -757,6 +770,16 @@ public class CampaignExecutor : ICampaignExecutor
 
     else
       await _notifier.Notify("Safe Mode Failed!", $"ARES failed to execute its closeout script, and these devices failed to enter safe mode or didn't answer: {string.Join(", ", unreachableDevices)}. Other devices may not be safe either. Check all devices manually, and see the log for details.", NotificationSeverityEnum.Error);
+  }
+
+  /// <summary>
+  /// Asks all devices at the same time to enter safe mode.
+  /// </summary>
+  /// <returns>The names of the devices that reported an error or didn't answer in time</returns>
+  private async Task<List<string>> EnterSafeModeOnAllDevices()
+  {
+    var results = await Task.WhenAll(_deviceProvider.GetAllDevices().Select(async device => (device.Name, Success: await TryEnterSafeMode(device))));
+    return results.Where(result => !result.Success).Select(result => result.Name).ToList();
   }
 
   private async Task<bool> TryEnterSafeMode(IAresDevice device)

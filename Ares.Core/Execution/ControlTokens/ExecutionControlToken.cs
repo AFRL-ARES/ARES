@@ -32,6 +32,14 @@ public readonly struct ExecutionControlToken
     _tokenSource.Pause();
   }
 
+  /// <summary>
+  /// Stops everything, including the closeout script.
+  /// </summary>
+  public void Abort()
+  {
+    _tokenSource.Abort();
+  }
+
   public ExecutionControlTokenSource CreateCloseoutTokenSource()
     => _tokenSource.CreateCloseoutTokenSource();
 }
