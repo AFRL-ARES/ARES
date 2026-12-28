@@ -753,10 +753,10 @@ public class CampaignExecutor : ICampaignExecutor
     await _notifier.Notify("Closeout Script Failed!", reason, NotificationSeverityEnum.Error);
 
     if(unreachableDevices.Count == 0)
-      await _notifier.Notify("Safe Mode Requested", "ARES failed to execute its closeout script. To avoid leaving lab equipment in a potentially dangerous state, every device was told to enter safe mode. Check the log for devices that didn't respond.", NotificationSeverityEnum.Warning);
+      await _notifier.Notify("Safe Mode Requested", "ARES failed to execute its closeout script and tried to put every device in safe mode, but it can't confirm that all of them are safe. Check all devices manually, and see the log for any errors.", NotificationSeverityEnum.Warning);
 
     else
-      await _notifier.Notify("Safe Mode Failed!", $"ARES failed to execute its closeout script, and these devices could not enter safe mode: {string.Join(", ", unreachableDevices)}. Check them manually.", NotificationSeverityEnum.Error);
+      await _notifier.Notify("Safe Mode Failed!", $"ARES failed to execute its closeout script, and these devices failed to enter safe mode or didn't answer: {string.Join(", ", unreachableDevices)}. Other devices may not be safe either. Check all devices manually, and see the log for details.", NotificationSeverityEnum.Error);
   }
 
   private async Task<bool> TryEnterSafeMode(IAresDevice device)
