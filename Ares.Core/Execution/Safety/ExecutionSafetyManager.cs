@@ -22,13 +22,16 @@ public class ExecutionSafetyManager : IExecutionSafetyManager
   {
     try
     {
-      List<Task> deviceSafeModeTasks = [];
+      var safeModeRequests = _deviceRepo.GetAll().EnterSafeModeOnAll(_logger);
+      var campaignStopped = TryStopCampaign();
+      var failedDevices = await safeModeRequests;
 
-      foreach(var device in _deviceRepo)
-        deviceSafeModeTasks.Add(device.EnterSafeMode());
+      if(failedDevices.Count > 0)
+        _logger.LogCritical("FAILED TO PUT ALL DEVICES INTO SAFE MODE! These devices reported an error or didn't answer: {devices}", string.Join(", ", failedDevices));
 
-      _executionManager.EmergencyStop();
-      await Task.WhenAll(deviceSafeModeTasks);
+      if(!campaignStopped || failedDevices.Count > 0)
+        return false;
+
       _logger.LogCritical("Successfully Put All Devices Into Safe Mode!");
       return true;
     }
@@ -36,6 +39,22 @@ public class ExecutionSafetyManager : IExecutionSafetyManager
     catch(Exception ex)
     {
       _logger.LogCritical("FAILED TO ENTER SAFE MODE! REASON: {message}", ex.Message);
+      return false;
+    }
+  }
+
+  // A failure here must not hide which devices failed to enter safe mode
+  private bool TryStopCampaign()
+  {
+    try
+    {
+      _executionManager.EmergencyStop();
+      return true;
+    }
+
+    catch(Exception ex)
+    {
+      _logger.LogCritical(ex, "FAILED TO STOP THE RUNNING CAMPAIGN!");
       return false;
     }
   }

@@ -248,16 +248,10 @@ public sealed class RemoteDevice : AresDevice, IAsyncDisposable
 
   public override async Task EnterSafeMode(CancellationToken ct)
   {
-    try
-    {
-      var client = GetClient();
-      _logger.LogCritical("Remote Device {device_name} is entering safe mode!", Name);
-      await client.EnterSafeModeAsync(new Empty(), cancellationToken: ct);
-    }
-    catch(RpcException ex)
-    {
-      _logger.LogCritical(ex, "DEVICE {device} FAILED TO ENTER SAFE MODE", Name);
-    }
+    // Errors are left to the caller, which has to report that this device may not be safe
+    var client = GetClient();
+    _logger.LogCritical("Remote Device {device_name} is entering safe mode!", Name);
+    await client.EnterSafeModeAsync(new Empty(), cancellationToken: ct);
   }
 
   public async override Task<CommandResult> ExecuteCommand(string command, List<DeviceCommandArgument> arguments, CancellationToken token)
