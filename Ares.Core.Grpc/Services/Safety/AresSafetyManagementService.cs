@@ -25,7 +25,7 @@ public class AresSafetyManagementService : AresSafetyService.AresSafetyServiceBa
     try
     {
       //Stop current campaign execution
-      _executionManager.Stop();
+      _executionManager.EmergencyStop();
 
       foreach(var device in _deviceRepo)
       {
