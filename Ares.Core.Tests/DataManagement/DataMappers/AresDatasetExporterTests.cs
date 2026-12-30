@@ -49,6 +49,17 @@ internal class AresDatasetExporterTests
   }
 
   [Test]
+  public void ExportCsv_WithNoColumns_ReturnsEmptyStream()
+  {
+    var dataset = CreateDataset("Device A");
+    dataset.Rows.Add(CreateRow(("Value", AresValueHelper.CreateString("ignored"))));
+
+    using var stream = AresDatasetExporter.ExportCsv(dataset);
+
+    Assert.That(stream.Length, Is.Zero);
+  }
+
+  [Test]
   public void ExportZip_CreatesOneCsvEntryPerDataset()
   {
     var datasets = new[]

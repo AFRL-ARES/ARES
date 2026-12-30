@@ -1,24 +1,22 @@
 ﻿using CsvHelper;
-using CsvHelper.Configuration;
-using CsvHelper.TypeConversion;
+using Google.Protobuf.Collections;
 
 namespace Ares.Core.Device.State;
 
-public class StringCollectionConverter : ITypeConverter
+public sealed class StringCollectionConverter : ICsvConverter<RepeatedField<string>>
 {
-  public object? ConvertFromString(string? text, IReaderRow row, MemberMapData memberMapData)
+  public RepeatedField<string> Read(CsvReader reader, int index)
   {
-    if(text is null)
-      return Array.Empty<string>();
+    var values = new RepeatedField<string>();
+    var text = reader.GetStringOrNull(index);
+    if(text is not null)
+      values.AddRange(text.Split(','));
 
-    return new List<string>(text.Split(','));
+    return values;
   }
 
-  public string? ConvertToString(object? value, IWriterRow row, MemberMapData memberMapData)
+  public void Write(CsvWriter writer, RepeatedField<string>? value)
   {
-    if(value is not IEnumerable<string> strings)
-      return "";
-
-    return string.Join(',', strings);
+    writer.WriteField(value is null ? string.Empty : string.Join(',', value));
   }
 }
