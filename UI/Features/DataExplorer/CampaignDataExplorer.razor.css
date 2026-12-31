@@ -114,6 +114,7 @@
 
 .search-field {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
   gap: 0.5rem;
   margin: 0.75rem 1rem;
@@ -137,13 +138,15 @@
   flex-direction: column;
   gap: 0.35rem;
   min-height: 0;
+  max-height: min(28rem, 50dvh);
   margin: 0;
   padding: 0 0.75rem 0.75rem;
-  overflow: auto;
+  overflow-y: auto;
   list-style: none;
 }
 
 .campaign-list li {
+  flex: 0 0 auto;
   border: 1px solid transparent;
   border-radius: 8px;
 }
