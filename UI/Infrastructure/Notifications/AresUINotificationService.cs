@@ -88,7 +88,7 @@ public class AresUINotificationService : IAresUINotificationService
 
   private static int DetermineDisplayTime(Severity severity, bool loiter)
   {
-    if(loiter)
+    if(loiter || severity == Severity.Danger)
       return int.MaxValue;
 
     return severity switch
@@ -96,7 +96,6 @@ public class AresUINotificationService : IAresUINotificationService
       Severity.Info => 3000,
       Severity.Warning => 5000,
       Severity.Error => 8000,
-      Severity.Danger => 100000,
       Severity.Unspecified => 5000,
       Severity.Success => 5000,
 
@@ -111,6 +110,7 @@ public class AresUINotificationService : IAresUINotificationService
       Severity.Error => NotificationSeverity.Error,
       Severity.Success => NotificationSeverity.Success,
       Severity.Warning => NotificationSeverity.Warning,
+      Severity.Danger => NotificationSeverity.Error,
       _ => NotificationSeverity.Info
     };
   }
