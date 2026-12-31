@@ -503,6 +503,12 @@ public class AresScriptEnvironment
       case AresDataType.NumberArray:
         kind = AresValue.KindOneofCase.NumberArrayValue;
         return true;
+      case AresDataType.IntArray:
+        kind = AresValue.KindOneofCase.IntArrayValue;
+        return true;
+      case AresDataType.FloatArray:
+        kind = AresValue.KindOneofCase.FloatArrayValue;
+        return true;
       case AresDataType.List:
         kind = AresValue.KindOneofCase.ListValue;
         return true;
