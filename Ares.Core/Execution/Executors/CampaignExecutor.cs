@@ -32,7 +32,6 @@ public class CampaignExecutor : ICampaignExecutor
   private readonly ISubject<CampaignExecutionStatus> _executionStatusSubject;
   private readonly ICommandComposer<ExperimentTemplate, ExperimentExecutor> _experimentComposer;
   private readonly IPlanningHelper _planningHelper;
-  private static readonly TimeSpan SafeModeTimeout = TimeSpan.FromSeconds(10);
   private readonly IEnumerable<IExecutionSummaryHandler> _summaryHandlers;
   private readonly INotifier _notifier;
   private readonly ILogger _logger;
@@ -568,7 +567,7 @@ public class CampaignExecutor : ICampaignExecutor
 
         // Same as the safe mode button: the closeout script must not send commands to devices that are in safe mode
         token.Abort();
-        var failedDevices = await EnterSafeModeOnAllDevices();
+        var failedDevices = await _deviceProvider.GetAllDevices().EnterSafeModeOnAll(_logger);
 
         if(failedDevices.Count == 0)
           await _notifier.Notify("Safe Mode Requested", "An ARES experiment has failed. ARES skipped the closeout script and tried to put every device in safe mode, but it can't confirm that all of them are safe. Check all devices manually, and see the log for any errors.", NotificationSeverityEnum.Error);
@@ -761,7 +760,7 @@ public class CampaignExecutor : ICampaignExecutor
     _logger.LogError("Closeout script failed, entering safe mode: {Reason}", reason);
 
     // Safe mode goes first, so a failing notification can't get in its way
-    var unreachableDevices = await EnterSafeModeOnAllDevices();
+    var unreachableDevices = await _deviceProvider.GetAllDevices().EnterSafeModeOnAll(_logger);
 
     await _notifier.Notify("Closeout Script Failed!", reason, NotificationSeverityEnum.Error);
 
@@ -770,31 +769,6 @@ public class CampaignExecutor : ICampaignExecutor
 
     else
       await _notifier.Notify("Safe Mode Failed!", $"ARES failed to execute its closeout script, and these devices failed to enter safe mode or didn't answer: {string.Join(", ", unreachableDevices)}. Other devices may not be safe either. Check all devices manually, and see the log for details.", NotificationSeverityEnum.Error);
-  }
-
-  /// <summary>
-  /// Asks all devices at the same time to enter safe mode.
-  /// </summary>
-  /// <returns>The names of the devices that reported an error or didn't answer in time</returns>
-  private async Task<List<string>> EnterSafeModeOnAllDevices()
-  {
-    var results = await Task.WhenAll(_deviceProvider.GetAllDevices().Select(async device => (device.Name, Success: await TryEnterSafeMode(device))));
-    return results.Where(result => !result.Success).Select(result => result.Name).ToList();
-  }
-
-  private async Task<bool> TryEnterSafeMode(IAresDevice device)
-  {
-    try
-    {
-      // A device that never answers must not keep the campaign from ending
-      await device.EnterSafeMode().WaitAsync(SafeModeTimeout);
-      return true;
-    }
-    catch(Exception e)
-    {
-      _logger.LogError("Device {Device} failed to enter safe mode: {Error}", device.Name, e.Message);
-      return false;
-    }
   }
 
   private async Task ReportFinalStatus(bool executionSuccess)
