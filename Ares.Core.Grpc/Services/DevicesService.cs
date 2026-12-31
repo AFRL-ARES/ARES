@@ -24,13 +24,13 @@ namespace Ares.Core.Grpc.Services;
 public class DevicesService(
   IAresDeviceProvider deviceProvider,
   IDeviceDriverProvider driverProvider,
-  IDeviceConfigProvider configProvider,
   IDeviceManager deviceManager,
   IDeviceConfigManager deviceConfigManager,
   IDbContextFactory<CoreDatabaseContext> contextFactory,
   IRemoteDeviceManager remoteDeviceManager,
   StateLoggerManager _stateLoggerManager,
-  IDeviceStateLoggerRepository _deviceStateLoggerRepository) : AresDevices.AresDevicesBase
+  IDeviceStateLoggerRepository _deviceStateLoggerRepository,
+  DeviceStateSnapshots snapshots) : AresDevices.AresDevicesBase
 {
   public override Task<ListServerSerialPortsResponse> GetServerSerialPorts(Empty request, ServerCallContext? context)
   {
@@ -275,60 +275,50 @@ public class DevicesService(
 
   public override Task<DeviceStateResponse> GetDeviceState(DeviceStateRequest request, ServerCallContext? context)
   {
-    // We can do the non-remote devices later
-    var device = deviceProvider.GetDevice<RemoteDevice>(request.DeviceId);
-    if(device is null)
-    {
-      return Task.FromResult(new DeviceStateResponse());
-    }
-
-    var state = device.CurrentState;
-    return Task.FromResult(state is null ? new DeviceStateResponse() : new DeviceStateResponse { State = state });
+    var device = deviceProvider.GetDevice(request.DeviceId);
+    var state = device is RemoteDevice remote ? remote.CurrentState : snapshots.Get(request.DeviceId);
+    return Task.FromResult(new DeviceStateResponse { State = state });
   }
 
-  public override async Task GetDeviceStateStream(DeviceStateStreamRequest request, 
-    IServerStreamWriter<DeviceStateResponse> responseStream, 
+  public override Task GetDeviceStateStream(DeviceStateStreamRequest request,
+    IServerStreamWriter<DeviceStateResponse> responseStream,
     ServerCallContext? context)
   {
-    var cancellationToken = context?.CancellationToken ?? CancellationToken.None;
-    var device = deviceProvider.GetDevice<RemoteDevice>(request.DeviceId);
-    if(device is null || request.PollingSettings.PollingType == PollingType.None)
+    var device = deviceProvider.GetDevice(request.DeviceId);
+    var settings = request.PollingSettings;
+    if(device is null || settings?.PollingType == PollingType.None)
+      return Task.CompletedTask;
+
+    var states = device.StateStream.Where(state => state is not null).DistinctUntilChanged();
+    switch(settings?.PollingType ?? PollingType.OnChange)
     {
-      return;
+      case PollingType.None:
+        return Task.CompletedTask;
+      case PollingType.Interval:
+        var interval = settings!.IntervalMs == 0 ? 1000 : settings.IntervalMs;
+        if(interval is < 1 or > int.MaxValue)
+          throw new RpcException(new Status(StatusCode.InvalidArgument, "Invalid polling interval."));
+        states = states.Sample(TimeSpan.FromMilliseconds(interval));
+        break;
+      case PollingType.OnChange:
+        var minimum = settings?.IntervalMs ?? 0;
+        if(minimum is < 0 or > int.MaxValue)
+          throw new RpcException(new Status(StatusCode.InvalidArgument, "Invalid polling interval."));
+        if(minimum > 0)
+          states = states.Sample(TimeSpan.FromMilliseconds(minimum));
+        break;
+      default:
+        throw new RpcException(new Status(StatusCode.InvalidArgument, "Invalid polling type."));
     }
 
-    var interval = request.PollingSettings.PollingType == PollingType.Interval && request.PollingSettings.IntervalMs == 0 ? 1000 : request.PollingSettings.IntervalMs;
-
-    try
-    {
-      IObservable<AresStruct?> stateStream = device.StateStream.DistinctUntilChanged();
-      if(request.PollingSettings.IntervalMs > 0)
-      {
-        stateStream = stateStream.Sample(TimeSpan.FromMilliseconds(interval));
-      }
-
-      await stateStream
-        .ForEachAsync(async state =>
-        {
-          await responseStream.WriteAsync(new DeviceStateResponse { State = state }, cancellationToken);
-        }, cancellationToken);
-    }
-    catch(OperationCanceledException)
-    {
-    }
+    return GrpcStreams.WriteAsync(states.Select(state => new DeviceStateResponse { State = state.Clone() }),
+      responseStream, context?.CancellationToken ?? CancellationToken.None);
   }
 
   public override Task<DeviceStateSchemaResponse> GetDeviceStateSchema(DeviceStateSchemaRequest request, ServerCallContext? context)
   {
-    // We can do the non-remote devices later
-    var device = deviceProvider.GetDevice<RemoteDevice>(request.DeviceId);
-    if(device is null)
-    {
-      return Task.FromResult(new DeviceStateSchemaResponse { Schema = new AresStructSchema() });
-    }
-
-    var schema = device.StateSchema;
-    return Task.FromResult(schema is null ? new DeviceStateSchemaResponse() : new DeviceStateSchemaResponse { Schema = schema });
+    var schema = deviceProvider.GetDevice(request.DeviceId)?.StateSchema ?? new AresStructSchema();
+    return Task.FromResult(new DeviceStateSchemaResponse { Schema = schema });
   }
 
   public override async Task<Empty> SetDeviceLoggerSettings(DeviceLoggingSettings request, ServerCallContext? context)
@@ -364,12 +354,21 @@ public class DevicesService(
     return Task.FromResult(response);
   }
 
-  public override Task<DeviceConfigResponse> GetDeviceConfig(GetDeviceConfigRequest request, ServerCallContext? context)
+  public override async Task<DeviceConfigResponse> GetDeviceConfig(GetDeviceConfigRequest request, ServerCallContext? context)
   {
-    //TODO: Maybe utilize the SHA's of the DLL's instead of names?
-    var matchingDriver = driverProvider.GetDriverByName(request.DriverName);
+    if(string.IsNullOrWhiteSpace(request.DriverId) && string.IsNullOrWhiteSpace(request.DriverName))
+      throw new RpcException(new Status(StatusCode.InvalidArgument, "A driver ID or name is required."));
+    var driver = string.IsNullOrWhiteSpace(request.DriverId)
+      ? driverProvider.GetDriverByName(request.DriverName)
+      : driverProvider.GetDriverById(request.DriverId);
+    if(driver is null)
+      throw new RpcException(new Status(StatusCode.NotFound, "Device driver not found."));
 
-    throw new NotImplementedException("IMPLEMENT THIS IN THE DEVICES SERVICE!");
+    var cancellationToken = context?.CancellationToken ?? CancellationToken.None;
+    await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+    var configs = await db.DeviceConfigs.AsNoTracking().Where(config => config.DriverId == driver.UniqueId)
+      .ToArrayAsync(cancellationToken);
+    return new DeviceConfigResponse { Configs = { configs } };
   }
 
   public override Task<AvailableDevicesResponse> GetAllAvailableDevices(Empty request, ServerCallContext? context)

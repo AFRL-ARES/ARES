@@ -93,7 +93,7 @@ public class VisualizationConfigManager : IVisualizationConfigManager
     }
   }
 
-  public async Task AddDeviceVisualization(List<VisualizationPath> paths, ChartStyle style)
+  public async Task<string?> AddDeviceVisualization(List<VisualizationPath> paths, ChartStyle style)
   {
     var newConfig = new DeviceVisualizationConfig
     {
@@ -113,12 +113,14 @@ public class VisualizationConfigManager : IVisualizationConfigManager
       context.DeviceVisualizationConfigs.Add(newConfig);
       await context.SaveChangesAsync();
       _deviceVisualizationConfigRepo.AddOrUpdate(newConfig);
+      return newConfig.UniqueId;
     }
 
     catch(Exception ex)
     {
       _logger.LogError($"Error occured when trying to add a new device visualization chart: {ex.Message}");
       await _notificationHandler.HandleNotification("Failed to Add Visualization", "Device visualization could not be created, check logs for additional details.", NotificationSeverityEnum.Error);
+      return null;
     }
   }
 

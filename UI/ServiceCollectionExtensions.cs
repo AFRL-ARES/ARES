@@ -40,7 +40,6 @@ using UI.Infrastructure.Dialog;
 using UI.Infrastructure.Grpc;
 using UI.Infrastructure.Monaco.Interops;
 using UI.Infrastructure.Notifications;
-using UI.Infrastructure.Startup;
 using CampaignDesignerViewModel = UI.Features.CampaignEdit.ViewModels.CampaignDesignerViewModel;
 using ExperimentExecutionDetailsViewModel = UI.Features.ExecutionHistory.ExperimentExecutionDetailsViewModel;
 using ExecutionHistoryViewModel = UI.Features.ExecutionHistory.ExecutionHistoryViewModel;
@@ -102,11 +101,13 @@ internal static class ServiceCollectionExtensions
     services.AddScoped<AnalysisService>();
     services.AddScoped<AresSafetyManagementService>();
     services.AddScoped<DeviceStateExportService>();
-    services.AddSingleton<AresNotificationService>();
     services.AddSingleton<AresScriptingService>();
     services.AddSingleton<AresDriverService>();
 
     //Device Services
+    services.AddSingleton<DeviceStateSnapshots>();
+    services.AddSingleton<SilaDevicesService>();
+    services.AddSingleton<StartupStateTracker>();
     services.AddSingleton<DevicesService>();
   }
 
@@ -206,6 +207,7 @@ internal static class ServiceCollectionExtensions
   public static void AddMergedHostServices(this IServiceCollection services, IConfiguration configuration)
   {
     services.AddGrpc(options => options.EnableDetailedErrors = true);
+    BrowserGrpcAccess.Add(services, configuration);
     services.AddDatabaseDeveloperPageExceptionFilter();
 
     services.AddRazorComponents().AddInteractiveServerComponents();
@@ -219,7 +221,6 @@ internal static class ServiceCollectionExtensions
     services.LoadAresModules();
     services.BindClients();
     services.AddSingleton<INotificationReceivingService, NotificationReceivingService>();
-    services.AddSingleton<StartupStateTracker>();
     services.LoadService(configuration);
 
     services.AddOptions();

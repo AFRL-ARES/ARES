@@ -1,5 +1,7 @@
 using Ares.Core.DataManagement.DataMappers;
 using Ares.Core.Device.State.Export.StateGetters;
+using Ares.Core.Device.Repos;
+using Microsoft.Data.Sqlite;
 using Ares.Datamodel;
 using Ares.Datamodel.Device;
 using Ares.Datamodel.Extensions;
@@ -12,6 +14,39 @@ namespace Ares.Core.Tests.DataManagement.DataMappers;
 
 internal class DeviceStateDatasetGeneratorTests
 {
+  [Test]
+  public async Task GenerateAsync_RetainsLoggedDataForUnregisteredDevices()
+  {
+    DatabaseRuntimeEnvironment.DatabaseProvider = "Sqlite";
+    await using var connection = new SqliteConnection("Data Source=:memory:");
+    await connection.OpenAsync();
+    var options = new DbContextOptionsBuilder<CoreDatabaseContext>().UseSqlite(connection).Options;
+    var contexts = new Mock<IDbContextFactory<CoreDatabaseContext>>();
+    contexts.Setup(factory => factory.CreateDbContext()).Returns(() => new CoreDatabaseContext(options));
+    contexts.Setup(factory => factory.CreateDbContextAsync(It.IsAny<CancellationToken>()))
+      .ReturnsAsync(() => new CoreDatabaseContext(options));
+
+    await using(var db = contexts.Object.CreateDbContext())
+    {
+      await db.Database.EnsureCreatedAsync();
+      var logged = CreateState(DateTime.UnixEpoch, ("Temperature", AresValueHelper.CreateNumber(22)));
+      logged.DeviceId = "removed-device";
+      db.Set<DeviceState>().Add(logged);
+      await db.SaveChangesAsync();
+    }
+
+    using var repo = new AresDeviceRepo();
+    var getter = new DeviceStateGetter(repo, contexts.Object);
+    var generator = new DeviceStateDatasetGenerator(getter, contexts.Object);
+
+    var dataset = (await generator.GenerateAsync(new DeviceStateRequestFilter())).Single();
+    Assert.Multiple(() =>
+    {
+      Assert.That(dataset.Name, Is.EqualTo("removed-device"));
+      Assert.That(dataset.Rows.Single().Data.Fields["Temperature"].NumberValue, Is.EqualTo(22));
+    });
+  }
+
   [Test]
   public async Task GenerateAsync_CreatesOneDatasetPerDevice()
   {

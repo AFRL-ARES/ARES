@@ -6,7 +6,7 @@ namespace Ares.Core.Visualization.Managers;
 public interface IVisualizationConfigManager
 {
   Task Initialize();
-  Task AddDeviceVisualization(List<VisualizationPath> paths, ChartStyle style);
+  Task<string?> AddDeviceVisualization(List<VisualizationPath> paths, ChartStyle style);
   Task Remove(string configId);
   Task UpdateDeviceVisualization(string configId, DeviceVisualizationConfig config);
 }
