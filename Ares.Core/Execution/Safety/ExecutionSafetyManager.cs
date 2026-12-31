@@ -5,6 +5,7 @@ namespace Ares.Core.Execution.Safety;
 
 public class ExecutionSafetyManager : IExecutionSafetyManager
 {
+  private static readonly TimeSpan CampaignStopTimeout = TimeSpan.FromSeconds(2);
   private readonly IAresDeviceRepo _deviceRepo;
   private readonly ILogger<ExecutionSafetyManager> _logger;
   private readonly IExecutionManager _executionManager;
@@ -22,9 +23,9 @@ public class ExecutionSafetyManager : IExecutionSafetyManager
   {
     try
     {
-      var safeModeRequests = _deviceRepo.GetAll().EnterSafeModeOnAll(_logger);
-      var campaignStopped = TryStopCampaign();
-      var failedDevices = await safeModeRequests;
+      // The campaign goes first, so that it doesn't send commands to a device that is entering safe mode
+      var campaignStopped = await TryStopCampaign();
+      var failedDevices = await _deviceRepo.GetAll().EnterSafeModeOnAll(_logger);
 
       if(failedDevices.Count > 0)
         _logger.LogCritical("FAILED TO PUT ALL DEVICES INTO SAFE MODE! These devices reported an error or didn't answer: {devices}", string.Join(", ", failedDevices));
@@ -43,12 +44,13 @@ public class ExecutionSafetyManager : IExecutionSafetyManager
     }
   }
 
-  // A failure here must not hide which devices failed to enter safe mode
-  private bool TryStopCampaign()
+  // The devices must be asked to enter safe mode even when this fails or hangs.
+  // EmergencyStop runs the cancellation callbacks of the running commands, so a device driver can hold it up.
+  private async Task<bool> TryStopCampaign()
   {
     try
     {
-      _executionManager.EmergencyStop();
+      await Task.Run(_executionManager.EmergencyStop).WaitAsync(CampaignStopTimeout);
       return true;
     }
 

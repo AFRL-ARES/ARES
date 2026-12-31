@@ -47,6 +47,49 @@ public class SafeModeTests
   }
 
   [Test]
+  public async Task Remote_Device_That_Never_Answers_Ends_The_Request_Before_The_Safe_Mode_Timeout()
+  {
+    // Connections are accepted now, but nothing ever answers them
+    _closedPort.Listen();
+    await using var device = CreateOfflineRemoteDevice("Heater");
+
+    var exception = await Assert.ThrowsAsync<RpcException>(() => device.EnterSafeMode(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10)));
+
+    Assert.That(exception.StatusCode, Is.EqualTo(StatusCode.DeadlineExceeded));
+  }
+
+  [Test]
+  public async Task Emergency_Stop_Stops_The_Campaign_Before_Asking_The_Devices()
+  {
+    var campaignStopped = false;
+    var stoppedWhenAsked = false;
+    _executionManager.Setup(manager => manager.EmergencyStop()).Callback(() => { Thread.Sleep(300); campaignStopped = true; });
+    var device = CreateDevice("Heater");
+    device.Setup(value => value.EnterSafeMode(It.IsAny<CancellationToken>())).Returns(() => { stoppedWhenAsked = campaignStopped; return Task.CompletedTask; });
+
+    var success = await CreateSafetyManager(device.Object).EnterSafeMode();
+
+    Assert.That((success, stoppedWhenAsked), Is.EqualTo((true, true)));
+  }
+
+  [Test]
+  public async Task Emergency_Stop_Asks_The_Devices_When_Stopping_The_Campaign_Hangs()
+  {
+    using var release = new ManualResetEventSlim();
+    using var asked = new ManualResetEventSlim();
+    _executionManager.Setup(manager => manager.EmergencyStop()).Callback(() => release.Wait(TimeSpan.FromSeconds(20)));
+    var device = CreateDevice("Heater");
+    device.Setup(value => value.EnterSafeMode(It.IsAny<CancellationToken>())).Returns(() => { asked.Set(); return Task.CompletedTask; });
+
+    var request = Task.Run(() => CreateSafetyManager(device.Object).EnterSafeMode());
+    var deviceAsked = asked.Wait(TimeSpan.FromSeconds(8));
+    var success = await request;
+    release.Set();
+
+    Assert.That((deviceAsked, success), Is.EqualTo((true, false)));
+  }
+
+  [Test]
   public async Task Emergency_Stop_Fails_When_A_Remote_Device_Is_Offline()
   {
     await using var offline = CreateOfflineRemoteDevice("Heater");

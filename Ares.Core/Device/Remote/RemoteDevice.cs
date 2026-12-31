@@ -251,7 +251,9 @@ public sealed class RemoteDevice : AresDevice, IAsyncDisposable
     // Errors are left to the caller, which has to report that this device may not be safe
     var client = GetClient();
     _logger.LogCritical("Remote Device {device_name} is entering safe mode!", Name);
-    await client.EnterSafeModeAsync(new Empty(), cancellationToken: ct);
+
+    // Shorter than the timeout in SafeModeExtensions, so that the request itself ends before ARES stops waiting for it
+    await client.EnterSafeModeAsync(new Empty(), deadline: DateTime.UtcNow.AddSeconds(8), cancellationToken: ct);
   }
 
   public async override Task<CommandResult> ExecuteCommand(string command, List<DeviceCommandArgument> arguments, CancellationToken token)
