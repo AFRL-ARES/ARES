@@ -113,6 +113,12 @@ public partial class CampaignDesignerViewModel : ReactiveObject
     PlannableParameterDesigner = _plannableParameterDesignerFactory.Create(campaignTemplate.PlannableParameters, campaignTemplate.ExperimentTemplate);
     ExperimentDesigner = _experimentDesignerFactory.Create(campaignTemplate.ExperimentTemplate);
     StartupDesigner = _startupDesignerFactory.Create(campaignTemplate.StartupTemplate);
+    if(ExperimentDesigner is not null)
+    {
+      ExperimentDesigner.StartupDesigner = StartupDesigner;
+      ExperimentDesigner.RefreshVariableReferences();
+    }
+
     CloseoutDesigner = _closeoutDesignerFactory.Create(campaignTemplate.CloseoutTemplate);
     PlanningDesigner = await _planningDesignerFactory.Create(campaignTemplate);
 

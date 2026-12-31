@@ -15,7 +15,6 @@ namespace DemoRemoteAnalyzer.Services;
 public class DemoResponseSurfaceAnalyzer
 {
   private readonly List<SyntheticProcessResponse> _responseSpaces = new();
-  private readonly List<Dictionary<string, double>> _previousPoints = new();
   private List<string> _responseNames = new();
   private ulong? _currentRngSeed;
   private string? _currentConfigurationKey;
@@ -84,7 +83,6 @@ public class DemoResponseSurfaceAnalyzer
         if(_currentRngSeed != rngSeed || !string.Equals(_currentConfigurationKey, configurationKey, StringComparison.Ordinal))
         {
           _responseSpaces.Clear();
-          _previousPoints.Clear();
 
           var configDict = inputNames.ToDictionary(name => name, name => inputBounds[name]);
           _randomizer = new Pcg64(rngSeed);
@@ -123,8 +121,6 @@ public class DemoResponseSurfaceAnalyzer
             ObjectiveValue = AresValueHelper.CreateFloat(result)
           });
         }
-
-        _previousPoints.Add(currentPoint);
 
         var response = new AnalysisResponse
         {

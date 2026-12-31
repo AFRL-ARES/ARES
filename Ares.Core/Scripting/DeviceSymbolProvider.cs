@@ -3,14 +3,12 @@ using Ares.Datamodel;
 using Ares.Datamodel.Extensions;
 using Ares.Datamodel.Factories;
 using Ares.Datamodel.Scripting;
-using Ares.Datamodel.Templates;
 using AresScript.Symbols;
 namespace Ares.Core.Scripting;
 
 public class DeviceSymbolProvider(IAresDeviceProvider deviceProvider) : ISymbolProvider
 {
   private readonly IAresDeviceProvider _deviceProvider = deviceProvider;
-
 
   public async Task<IScriptSymbol[]> GetSymbols()
   {
@@ -87,23 +85,8 @@ public class DeviceSymbolProvider(IAresDeviceProvider deviceProvider) : ISymbolP
     var structVal = AresValueHelper.CreateStruct();
 
     foreach(var symbol in symbols)
-    {
       structVal.StructValue.Fields[symbol.Name] = AresValueHelper.CreateFunction(symbol.Id);
-    }
 
     return structVal;
   }
-
-  private static AresStructSchema BuildInputSchema(IEnumerable<ParameterMetadata> parameterMetadatas)
-  {
-    var schema = new AresStructSchema();
-    foreach(var parameterMetadata in parameterMetadatas)
-    {
-      var entry = parameterMetadata.Schema ?? new AresValueSchema { Type = AresDataType.Any, Optional = true };
-      schema.Fields[parameterMetadata.Name] = entry;
-    }
-
-    return schema;
-  }
-
 }

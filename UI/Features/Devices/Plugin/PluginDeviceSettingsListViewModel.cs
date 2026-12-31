@@ -1,9 +1,12 @@
+using Ares.Core.Device.Managers;
 using Ares.Core.Device.Plugins.Drivers;
 using Ares.Core.Device.Providers;
 using Ares.Core.Grpc.Services;
 using Ares.Datamodel.Device;
+using Ares.Device;
 using Ares.Services;
 using Ares.Services.Device;
+using DynamicData;
 using ReactiveUI;
 using ReactiveUI.SourceGenerators;
 using System.Collections.ObjectModel;
@@ -11,60 +14,87 @@ using UI.Application.Notifications;
 
 namespace UI.Features.Devices.Plugin;
 
-public partial class PluginDeviceSettingsListViewModel : ReactiveObject
+public partial class PluginDeviceSettingsListViewModel : ReactiveObject, IAsyncDisposable
 {
   private readonly DevicesService _devicesService;
   private readonly IDeviceConfigProvider _configProvider;
   private readonly IAresDeviceProvider _deviceProvider;
   private readonly IAresUINotificationService _notificationService;
+  private readonly IDeviceConfigManager _deviceConfigManager;
+  private IDisposable? _deviceProviderSubscription;
+  private readonly SemaphoreSlim _refreshLock = new(1, 1);
+  private int _disposed;
+
 
   public PluginDeviceSettingsListViewModel(DevicesService devicesClient,
     IAresUINotificationService notificationService, 
     IAresDeviceProvider deviceProvider, 
-    IDeviceConfigProvider configProvider)
+    IDeviceConfigProvider configProvider,
+    IDeviceConfigManager deviceConfigManager)
   {
     _devicesService = devicesClient;
     _notificationService = notificationService;
     _configProvider = configProvider;
     _deviceProvider = deviceProvider;
+    _deviceConfigManager = deviceConfigManager;
   }
 
   public async Task Initialize(DeviceDriver driver)
   {
     DeviceClassName = driver.Manifest.DeviceTypeName;
     Driver = driver;
+    _deviceProviderSubscription = _deviceProvider.Connect().OnItemRemoved(DevicesUpdated).OnItemAdded(DevicesUpdated).Subscribe();
     await UpdateAvailableDevices();
+  }
+
+  private void DevicesUpdated(IAresDevice newDevice, string reason)
+  {
+    _ = UpdateAvailableDevices();
   }
 
   private async Task UpdateAvailableDevices()
   {
-    IsLoading = true;
+    if(Volatile.Read(ref _disposed) != 0)
+      return;
+
+    await _refreshLock.WaitAsync();
     try
     {
-      var request = new DeviceConfigRequest { DeviceType = DeviceClassName };
-      var response = _configProvider.GetAllConfigs().Where(c => c.DriverId == Driver.UniqueId).ToList();
-      UpdateViewModels(response);
-    }
-    catch (Exception e)
-    {
-      _notificationService.PushNotification(new AresNotification
+      if(Volatile.Read(ref _disposed) != 0)
+        return;
+
+      IsLoading = true;
+      try
       {
-          Message = $"Could not retrieve devices for {DeviceClassName}. {e.Message}",
-          Title = "Connection Error",
-          NotificationSeverity = Severity.Error
-      });
-      SettingsViewModels.Clear();
+        var request = new DeviceConfigRequest { DeviceType = DeviceClassName };
+        var response = _configProvider.GetAllConfigs().Where(c => c.DriverId == Driver.UniqueId).ToList();
+        UpdateViewModels(response);
+      }
+      catch (Exception e)
+      {
+        _notificationService.PushNotification(new AresNotification
+        {
+            Message = $"Could not retrieve devices for {DeviceClassName}. {e.Message}",
+            Title = "Connection Error",
+            NotificationSeverity = Severity.Error
+        });
+        SettingsViewModels.Clear();
+      }
+      finally
+      {
+        IsLoading = false;
+      }
     }
     finally
     {
-      IsLoading = false;
+      _refreshLock.Release();
     }
   }
 
   private void UpdateViewModels(IEnumerable<DeviceConfig> deviceConfigs)
   {
     SettingsViewModels.Clear();
-    var viewModels = deviceConfigs.Select(device => new PluginDeviceSettingsViewModel(device, Driver, _devicesService, _deviceProvider, _notificationService, OnDeviceRemoved)).ToList();
+    var viewModels = deviceConfigs.Select(device => new PluginDeviceSettingsViewModel(device, Driver, _devicesService, _deviceProvider, _notificationService, _deviceConfigManager, OnDeviceRemoved)).ToList();
     viewModels.ForEach(SettingsViewModels.Add);
   }
 
@@ -116,6 +146,15 @@ public partial class PluginDeviceSettingsListViewModel : ReactiveObject
   
   public void PushNotification(AresNotification notification) 
     => _notificationService.PushNotification(notification);
+
+  public ValueTask DisposeAsync()
+  {
+    if (Interlocked.Exchange(ref _disposed, 1) != 0)
+      return ValueTask.CompletedTask;
+
+    _deviceProviderSubscription?.Dispose();
+    return ValueTask.CompletedTask;
+  }
 
   [Reactive]
   public partial string DeviceClassName { get; set; } = string.Empty;

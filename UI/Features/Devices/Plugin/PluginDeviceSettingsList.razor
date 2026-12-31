@@ -3,8 +3,10 @@
 @using Ares.Core
 @using Ares.Services
 @using Radzen.Blazor
+@using System.Collections.Specialized
 @using UI.Components
 @inherits ReactiveUI.Blazor.ReactiveInjectableComponentBase<PluginDeviceSettingsListViewModel>
+@implements IAsyncDisposable
 @inject IAresDeviceViewModelFactory ViewModelFactory
 
 @inject DialogService DialogService
@@ -18,7 +20,7 @@ else
   <div class="d-flex flex-column">
     @foreach (var vm in ViewModel!.SettingsViewModels)
     {
-      <div class="m-2">
+      <div @key="vm" class="m-2">
         <PluginDeviceSettingsView ViewModel="vm"/>
       </div>
     }
@@ -80,11 +82,41 @@ else
     IsResolving = true;
     try
     {
+      UnsubscribeFromViewModel();
       ViewModel = await ViewModelFactory.CreateListViewModelAsync(DriverId);
+      SubscribeToViewModel();
     }
     finally
     {
       IsResolving = false;
     }
+  }
+
+  private void SubscribeToViewModel()
+  {
+    if(ViewModel is null)
+      return;
+
+    ViewModel.SettingsViewModels.CollectionChanged += OnSettingsViewModelsChanged;
+  }
+
+  private void UnsubscribeFromViewModel()
+  {
+    if(ViewModel is null)
+      return;
+
+    ViewModel.SettingsViewModels.CollectionChanged -= OnSettingsViewModelsChanged;
+  }
+
+  private void OnSettingsViewModelsChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    => _ = InvokeAsync(StateHasChanged);
+
+  public async ValueTask DisposeAsync()
+  {
+    UnsubscribeFromViewModel();
+    if(ViewModel is not null)
+      await ViewModel.DisposeAsync();
+
+    base.Dispose();
   }
 }

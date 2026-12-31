@@ -57,7 +57,7 @@ public class SequentialStepExecutor : StepExecutor
           if(currentSettings is not null)
             await Task.Delay(currentSettings.RetryCooldown.ToTimeSpan());
 
-          var retriedCommandExecutionSummary = await command.Execute(token);
+          var retriedCommandExecutionSummary = await command.Execute(token, combinedScope);
 
           if(retriedCommandExecutionSummary.Result.Success)
           {

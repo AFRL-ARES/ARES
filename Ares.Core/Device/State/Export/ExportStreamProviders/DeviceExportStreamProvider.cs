@@ -1,8 +1,6 @@
-﻿using System.Globalization;
-using Ares.Core.DataManagement.DataMappers;
+﻿using Ares.Core.DataManagement.DataMappers;
 using Ares.Datamodel;
 using Ares.Datamodel.Device;
-using CsvHelper.Configuration;
 
 namespace Ares.Core.Device.State.Export.ExportStreamProviders;
 
@@ -20,11 +18,6 @@ public class DeviceExportStreamProvider : IDeviceStateExportStreamProvider
 
   public async Task<MemoryStream> Export(DeviceStateRequestFilter request)
   {
-    var config = new CsvConfiguration(CultureInfo.InvariantCulture)
-    {
-      NewLine = Environment.NewLine
-    };
-
     var exportData = await GetStateExportData(request);
 
     var stream = AresDatasetExporter.ExportZip(exportData);

@@ -18,6 +18,7 @@ using Ares.Datamodel;
 using Ares.Datamodel.Analyzing;
 using Ares.Datamodel.Planning;
 using Ares.Datamodel.Templates;
+using Ares.Device;
 using Google.Protobuf.WellKnownTypes;
 using Microsoft.Extensions.Logging;
 using System.Reactive.Linq;
@@ -133,16 +134,28 @@ public class CampaignExecutor : ICampaignExecutor
       var loopOutcome = await ExecuteExperimentLoop(campaignPath, analyses, experimentSummaries, token, startupResult.Summary);
       var executionSuccess = loopOutcome == ExperimentLoopOutcome.Succeeded;
 
-      _logger.LogDebug("The campaign loop is now finished. Moving onto the closeout script.");
-      var closeoutResult = await ExecuteCloseout(analyses, experimentSummaries, token, executionSuccess);
-      closeoutSummary = closeoutResult.Summary;
+      // Only an emergency stop or safe mode cancels the closeout
+      using var closeoutTokenSource = token.CreateCloseoutTokenSource();
+      if(closeoutTokenSource.Token.IsCancelled)
+      {
+        _logger.LogInformation("The campaign loop is now finished. The closeout script was canceled and will not run.");
+        await ReportFinalStatus(false);
+      }
+      else
+      {
+        _logger.LogDebug("The campaign loop is now finished. Moving onto the closeout script.");
+        var closeoutResult = await ExecuteCloseout(analyses, experimentSummaries, closeoutTokenSource.Token);
+        closeoutSummary = closeoutResult.Summary;
 
-      await ReportFinalStatus(executionSuccess);
+        // The closeout can also be canceled while it runs
+        await ReportFinalStatus(executionSuccess && closeoutResult.Success && !closeoutTokenSource.Token.IsCancelled);
+      }
     }
     catch(Exception ex)
     {
       _logger.LogDebug("Exception Caught in Execution! {Exception}", ex.Message);
       _logger.LogDebug("{Trace}", ex.StackTrace);
+      await _notifier.Notify("Exception Executing Campaign!", ex.Message, NotificationSeverityEnum.Error);
       await ReportFinalStatus(false);
     }
     finally
@@ -275,7 +288,7 @@ public class CampaignExecutor : ICampaignExecutor
             break;
 
           case ExperimentPhase.Execute:
-            currentPhase = await ExecuteCurrentExperiment(currentExperimentPath, token);
+            currentPhase = await ExecuteCurrentExperiment(currentExperimentPath, startupSummary, token);
             break;
 
           case ExperimentPhase.Analyze:
@@ -393,7 +406,8 @@ public class CampaignExecutor : ICampaignExecutor
     }
   }
 
-  private async Task<ExperimentPhase> ExecuteCurrentExperiment(string currentExperimentPath, ExecutionControlToken token)
+  private async Task<ExperimentPhase> ExecuteCurrentExperiment(
+    string currentExperimentPath, ExperimentExecutionSummary startupSummary, ExecutionControlToken token)
   {
     if(_currentExecutorResult.ExperimentExecutor is null)
     {
@@ -401,7 +415,7 @@ public class CampaignExecutor : ICampaignExecutor
       return ExperimentPhase.Failed;
     }
 
-    _currentSummary = await ExecuteTemplate(_currentExecutorResult.ExperimentExecutor, false, false, token);
+    _currentSummary = await ExecuteTemplate(_currentExecutorResult.ExperimentExecutor, false, false, token, startupSummary);
     _currentSummary.ResultOutputPath = currentExperimentPath;
 
     if(token.IsCancelled)
@@ -446,9 +460,7 @@ public class CampaignExecutor : ICampaignExecutor
     return ExperimentPhase.Visualize;
   }
 
-  private async Task<ExperimentPhase> VisualizeCurrentExperiment(
-    List<ExperimentExecutionSummary> experimentSummaries,
-    ExecutionControlToken token)
+  private async Task<ExperimentPhase> VisualizeCurrentExperiment(List<ExperimentExecutionSummary> experimentSummaries, ExecutionControlToken token)
   {
     if(token.IsCancelled)
       return ExperimentPhase.Canceled;
@@ -456,11 +468,7 @@ public class CampaignExecutor : ICampaignExecutor
     if(_currentExperimentTemplate is null || _currentSummary is null)
       return ExperimentPhase.Failed;
 
-    await _experimentVisualizationService.GenerateVisualizations(
-      _currentExperimentTemplate,
-      experimentSummaries,
-      _currentSummary,
-      token.CancellationToken);
+    await _experimentVisualizationService.GenerateVisualizations(_currentExperimentTemplate, experimentSummaries, _currentSummary, token.CancellationToken);
 
     _executionReporter.Report(_currentSummary);
     await PostExperimentExecution(_currentSummary);
@@ -519,15 +527,16 @@ public class CampaignExecutor : ICampaignExecutor
     if(errorHandling == ErrorHandling.PromptUser || cmdSummary.Result.StatusCode == CommandStatusCode.StatusUnspecified)
     {
       _logger.LogInformation("ARES encountered an error that requires a user decision: {Code}", cmdSummary.Result.StatusCode);
+
+      // Has to exist before the status is reported, or a quick decision would be lost
+      var decisionSource = new TaskCompletionSource<ErrorHandling>(TaskCreationOptions.RunContinuationsAsynchronously);
+      _userDecisionSource = decisionSource;
       ReportCampaignStatus(ExecutionState.WaitingForUserDecision);
 
       var msg = $"ARES encountered an error in command '{cmdSummary.CommandName}' and requires your decision on how to proceed. " +
         $"The error reported was: {cmdSummary.Result.Error}";
 
       await _notifier.Notify("User Decision Required!", msg, NotificationSeverityEnum.Warning);
-
-      var decisionSource = new TaskCompletionSource<ErrorHandling>(TaskCreationOptions.RunContinuationsAsynchronously);
-      _userDecisionSource = decisionSource;
 
       try
       {
@@ -556,12 +565,17 @@ public class CampaignExecutor : ICampaignExecutor
 
       case ErrorHandling.EnterSafeMode:
         ReportCampaignStatus(ExecutionState.EnteringSafeMode);
-        var connectedDevices = _deviceProvider.GetAllDevices();
 
-        foreach(var device in connectedDevices)
-          await device.EnterSafeMode();
+        // Same as the safe mode button: the closeout script must not send commands to devices that are in safe mode
+        token.Abort();
+        var failedDevices = await _deviceProvider.GetAllDevices().EnterSafeModeOnAll(_logger);
 
-        await _notifier.Notify("Safe Mode Activated", "An ARES experiment has failed and based on your settings ARES has entered safe mode in response.", NotificationSeverityEnum.Error);
+        if(failedDevices.Count == 0)
+          await _notifier.Notify("Safe Mode Requested", "An ARES experiment has failed. ARES skipped the closeout script and tried to put every device in safe mode, but it can't confirm that all of them are safe. Check all devices manually, and see the log for any errors.", NotificationSeverityEnum.Error);
+
+        else
+          await _notifier.Notify("Safe Mode Failed!", $"An ARES experiment has failed, and these devices failed to enter safe mode or didn't answer: {string.Join(", ", failedDevices)}. Other devices may not be safe either. The closeout script was skipped. Check all devices manually, and see the log for details.", NotificationSeverityEnum.Error);
+
         return ExperimentPhase.Failed;
 
       case ErrorHandling.RetryCommand: // We handle command retries at the step execution level, so we end the campaign if it reaches this point
@@ -702,23 +716,60 @@ public class CampaignExecutor : ICampaignExecutor
     return (true, true);
   }
 
-  private async Task<(bool Success, ExperimentExecutionSummary Summary)> ExecuteCloseout(List<AnalysisResponse> analyses, List<ExperimentExecutionSummary> experimentSummaries, ExecutionControlToken token, bool executionSuccess)
+  private async Task<(bool Success, ExperimentExecutionSummary Summary)> ExecuteCloseout(List<AnalysisResponse> analyses, List<ExperimentExecutionSummary> experimentSummaries, ExecutionControlToken token)
   {
     _logger.LogInformation("Closeout template is set. Running the closeout script.");
-    var closeoutExecutorResult = await GenerateExperimentExecutor(Template.CloseoutTemplate, analyses, experimentSummaries.Select(es => es.ExperimentOverview), token.CancellationToken);
-    if(closeoutExecutorResult?.ErrorString is not null || closeoutExecutorResult?.ExperimentExecutor is null)
+    ExperimentExecutionSummary closeoutSummary;
+
+    try
     {
-      await _notifier.Notify("Closeout Script Failed!", closeoutExecutorResult?.ErrorString ?? "Unknown Closeout Script Failure", NotificationSeverityEnum.Error);
-      _logger.LogError("Closeout script failed: {Error}", closeoutExecutorResult?.ErrorString ?? "Unknown error");
-      throw new CloseoutScriptFailedException(closeoutExecutorResult?.ErrorString ?? "Closeout failed, but no reason for failure was provided.");
+      var closeoutExecutorResult = await GenerateExperimentExecutor(Template.CloseoutTemplate, analyses, experimentSummaries.Select(es => es.ExperimentOverview), token.CancellationToken);
+      if(closeoutExecutorResult.ErrorString is not null || closeoutExecutorResult.ExperimentExecutor is null)
+        throw new CloseoutScriptFailedException(closeoutExecutorResult.ErrorString ?? "Closeout failed, but no reason for failure was provided.");
+
+      closeoutSummary = await ExecuteTemplate(closeoutExecutorResult.ExperimentExecutor, false, true, token);
+    }
+    catch(Exception e)
+    {
+      // An emergency stop puts the devices in safe mode itself
+      if(!token.IsCancelled)
+        await HandleCloseoutFailure(e.Message);
+
+      return (false, new ExperimentExecutionSummary());
     }
 
-    var closeoutSummary = await ExecuteTemplate(closeoutExecutorResult.ExperimentExecutor, false, true, token);
+    var failedCommand = closeoutSummary.StepSummaries
+      .SelectMany(step => step.CommandSummaries)
+      .FirstOrDefault(command => command.Result is not { Success: true });
+
+    if(failedCommand is not null && !token.IsCancelled)
+      await HandleCloseoutFailure($"The closeout command {failedCommand.CommandName} failed. {failedCommand.Result?.Error}");
+
     closeoutSummary.ResultOutputPath = AresEnvironment.AresEnvironment.GetEnvironmentVariable(VariableType.CampaignMiscFolder);
     if(Template.CloseoutTemplate.StepTemplates.Any())
       await PostExperimentExecution(closeoutSummary);
     _logger.LogDebug("Closeout template finished running");
-    return (executionSuccess, closeoutSummary);
+    return (failedCommand is null, closeoutSummary);
+  }
+
+  /// <summary>
+  /// Puts every device into safe mode after a failed closeout, so lab equipment isn't left in a potentially dangerous state.
+  /// A device that can't be reached must not keep the remaining devices from entering safe mode.
+  /// </summary>
+  private async Task HandleCloseoutFailure(string reason)
+  {
+    _logger.LogError("Closeout script failed, entering safe mode: {Reason}", reason);
+
+    // Safe mode goes first, so a failing notification can't get in its way
+    var unreachableDevices = await _deviceProvider.GetAllDevices().EnterSafeModeOnAll(_logger);
+
+    await _notifier.Notify("Closeout Script Failed!", reason, NotificationSeverityEnum.Error);
+
+    if(unreachableDevices.Count == 0)
+      await _notifier.Notify("Safe Mode Requested", "ARES failed to execute its closeout script and tried to put every device in safe mode, but it can't confirm that all of them are safe. Check all devices manually, and see the log for any errors.", NotificationSeverityEnum.Warning);
+
+    else
+      await _notifier.Notify("Safe Mode Failed!", $"ARES failed to execute its closeout script, and these devices failed to enter safe mode or didn't answer: {string.Join(", ", unreachableDevices)}. Other devices may not be safe either. Check all devices manually, and see the log for details.", NotificationSeverityEnum.Error);
   }
 
   private async Task ReportFinalStatus(bool executionSuccess)
@@ -894,7 +945,12 @@ public class CampaignExecutor : ICampaignExecutor
     return result;
   }
 
-  private async Task<ExperimentExecutionSummary> ExecuteTemplate(ExperimentExecutor experimentExecutor, bool isStartup, bool isCloseout, ExecutionControlToken token)
+  private async Task<ExperimentExecutionSummary> ExecuteTemplate(
+    ExperimentExecutor experimentExecutor,
+    bool isStartup,
+    bool isCloseout,
+    ExecutionControlToken token,
+    ExperimentExecutionSummary? startupSummary = null)
   {
     if(!Status.ExperimentExecutionStatuses.Any(s => s.ExperimentId == experimentExecutor.Status.ExperimentId))
     {
@@ -921,7 +977,8 @@ public class CampaignExecutor : ICampaignExecutor
     });
 
     _logger.LogDebug("About to execute the template {TemplateName}", experimentExecutor.Template.Name);
-    var result = await experimentExecutor.Execute(token);
+    var startupCommands = startupSummary?.StepSummaries.SelectMany(step => step.CommandSummaries) ?? [];
+    var result = await experimentExecutor.Execute(token, startupCommands);
     return result;
   }
 
@@ -929,9 +986,7 @@ public class CampaignExecutor : ICampaignExecutor
   {
     _logger.LogDebug("About to run post experiment execution routine for {TemplateName}", summary.ExperimentOverview.Template.Name);
     foreach(var handler in _summaryHandlers)
-    {
       await handler.Handle(summary);
-    }
   }
 
   public CampaignTemplate Template { get; }

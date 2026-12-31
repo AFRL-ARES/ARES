@@ -38,7 +38,12 @@ public class ExperimentExecutor : IExecutor<ExperimentExecutionSummary, Experime
     ExperimentStatusObservable = experimentStepExecutionObservation;
   }
 
-  public async Task<ExperimentExecutionSummary> Execute(ExecutionControlToken token)
+  public Task<ExperimentExecutionSummary> Execute(ExecutionControlToken token)
+    => Execute(token, []);
+
+  internal async Task<ExperimentExecutionSummary> Execute(
+    ExecutionControlToken token,
+    IEnumerable<CommandExecutionSummary> startupCommands)
   {
     var startTime = DateTime.UtcNow;
     var stepSummaries = new List<StepExecutionSummary>();
@@ -48,7 +53,7 @@ public class ExperimentExecutor : IExecutor<ExperimentExecutionSummary, Experime
         break;
 
       var stepResult = executableStep is StepExecutor stepExecutor
-        ? await stepExecutor.Execute(token, CommandVariableResolver.CreateVariableScope(stepSummaries.SelectMany(step => step.CommandSummaries)))
+        ? await stepExecutor.Execute(token, CommandVariableResolver.CreateVariableScope(startupCommands.Concat(stepSummaries.SelectMany(step => step.CommandSummaries))))
         : await executableStep.Execute(token);
 
       if(!stepResult.CommandSummaries.Any())

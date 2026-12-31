@@ -1,9 +1,7 @@
-using System.Globalization;
 using System.IO.Compression;
 using Ares.Datamodel;
 using Ares.Datamodel.Extensions;
 using CsvHelper;
-using CsvHelper.Configuration;
 
 namespace Ares.Core.DataManagement.DataMappers;
 
@@ -25,16 +23,15 @@ public static class AresDatasetExporter
   public static MemoryStream ExportCsv(AresDataset dataset)
   {
     var stream = new MemoryStream();
-    var config = new CsvConfiguration(CultureInfo.InvariantCulture)
+    var options = new CsvWriterOptions
     {
-      NewLine = Environment.NewLine
+      NewLine = Environment.NewLine,
+      Quoting = CsvQuoting.WhenNeededOrWhitespace
     };
 
-    using(var writer = new StreamWriter(stream, leaveOpen: true))
-    using(var csv = new CsvWriter(writer, config))
+    using(var csv = CsvWriter.Create(stream, options, leaveOpen: true))
     {
       WriteDataset(csv, dataset);
-      writer.Flush();
     }
 
     stream.Position = 0;
@@ -63,12 +60,15 @@ public static class AresDatasetExporter
 
   private static void WriteDataset(CsvWriter csv, AresDataset dataset)
   {
+    if(dataset.Columns.Count == 0)
+      return;
+
     foreach(var column in dataset.Columns)
     {
       csv.WriteField(GetColumnTitle(column));
     }
 
-    csv.NextRecord();
+    csv.EndRecord();
 
     foreach(var row in dataset.Rows)
     {
@@ -81,7 +81,7 @@ public static class AresDatasetExporter
         csv.WriteField(value);
       }
 
-      csv.NextRecord();
+      csv.EndRecord();
     }
   }
 

@@ -68,6 +68,10 @@ public static class DummyValueFactory
         return AresValueHelper.CreateStringArray([]);
       case AresDataType.NumberArray:
         return AresValueHelper.CreateNumberArray(Array.Empty<double>());
+      case AresDataType.IntArray:
+        return new AresValue { IntArrayValue = new IntArray() };
+      case AresDataType.FloatArray:
+        return new AresValue { FloatArrayValue = new FloatArray() };
       case AresDataType.ByteArray:
         return AresValueHelper.CreateBytes([]);
       case AresDataType.Unit:

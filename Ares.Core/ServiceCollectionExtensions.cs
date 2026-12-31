@@ -105,6 +105,7 @@ public static class ServiceCollectionExtensions
     services.AddSingleton<CustomCommandExecutor>();
 
     services.AddSingleton<ISymbolProvider, DeviceSymbolProvider>();
+    services.AddSingleton<ISymbolProvider, SystemSymbolProvider>();
     services.AddSingleton<ISymbolProvider, QuantitySymbolProvider>();
     services.AddSingleton<IDatamodelVersionValidator, DatamodelVersionValidator>();
     services.AddSingleton<BaseEnvironmentBuilder>();

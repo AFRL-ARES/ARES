@@ -1,6 +1,4 @@
-﻿using Ares.Core.Device.Providers;
-using Ares.Core.Exceptions;
-using Ares.Core.Execution.ControlTokens;
+﻿using Ares.Core.Execution.ControlTokens;
 using Ares.Core.Execution.Executors;
 using Ares.Core.Execution.Executors.Composers;
 using Ares.Core.Execution.Safety;
@@ -22,7 +20,6 @@ public class ExecutionManager : IExecutionManager
   private readonly ICommandComposer<CampaignTemplate, ICampaignExecutor> _campaignComposer;
   private readonly IDbContextFactory<CoreDatabaseContext> _dbContextFactory;
   private readonly IEnumerable<IStartCondition> _startConditions;
-  private readonly IAresDeviceProvider _deviceProvider;
   private readonly INotifier _notifier;
   private readonly ICommandDisplayNameResolver _commandDisplayNameResolver;
   private readonly ILogger _logger;
@@ -34,7 +31,6 @@ public class ExecutionManager : IExecutionManager
     IActiveCampaignTemplateStore activeCampaignTemplateStore,
     ICommandComposer<CampaignTemplate, ICampaignExecutor> campaignComposer,
     ICommandDisplayNameResolver commandDisplayNameResolver,
-    IAresDeviceProvider deviceProvider,
     ILogger<ExecutionManager> logger,
     INotifier notifier)
   {
@@ -43,7 +39,6 @@ public class ExecutionManager : IExecutionManager
     _activeCampaignTemplateStore = activeCampaignTemplateStore;
     _campaignComposer = campaignComposer;
     _commandDisplayNameResolver = commandDisplayNameResolver;
-    _deviceProvider = deviceProvider;
     _logger = logger;
     _notifier = notifier;
   }
@@ -83,32 +78,19 @@ public class ExecutionManager : IExecutionManager
     CampaignExecutionSummary campaignExecutionSummary;
     ExecutionStartTime = DateTime.UtcNow;
 
-    try
-    {
-      campaignExecutionSummary = await executor.Execute(_executionControlTokenSource.Token);
-      campaignExecutionSummary.CampaignName = _activeCampaignTemplateStore.CampaignTemplate!.Name;
-      campaignExecutionSummary.CampaignNotes = executionNotes;
-      campaignExecutionSummary.CampaignTags = string.Join(",", campaignTags.Select(tag => tag.TagName).ToList());
+    campaignExecutionSummary = await executor.Execute(_executionControlTokenSource.Token);
+    campaignExecutionSummary.CampaignName = _activeCampaignTemplateStore.CampaignTemplate!.Name;
+    campaignExecutionSummary.CampaignNotes = executionNotes;
+    campaignExecutionSummary.CampaignTags = string.Join(",", campaignTags.Select(tag => tag.TagName).ToList());
 
-      await PostExecution(campaignExecutionSummary);
-    }
-    catch(CloseoutScriptFailedException ex)
-    {
-      var availableDevices = _deviceProvider.GetAllDevices();
-
-      foreach(var device in availableDevices)
-        await device.EnterSafeMode();
-
-      var message = $"ARES failed to execute its closeout script. To avoid leaving lab equipment in a potentially dangerous state, safe mode has been activated.";
-
-      await _notifier.Notify("Closeout Script Failed, Safe Mode Activated!", message, NotificationSeverityEnum.Warning);
-      await _notifier.Notify("Execution Failure!", ex.Message, NotificationSeverityEnum.Error);
-      _logger.LogError("Execution Failed! Safe Mode Activated! {reason}", ex.Message);
-    }
+    await PostExecution(campaignExecutionSummary);
   }
 
   public void Stop()
     => _executionControlTokenSource?.Cancel();
+
+  public void EmergencyStop()
+    => _executionControlTokenSource?.Abort();
 
   public void Pause()
     => _executionControlTokenSource?.Pause();
