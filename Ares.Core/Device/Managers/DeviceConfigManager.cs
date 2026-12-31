@@ -106,6 +106,7 @@ public class DeviceConfigManager : IDeviceConfigManager
     existingConfig.DeviceSettings = config.DeviceSettings;
     existingConfig.DriverId = config.DriverId;
     existingConfig.IsSimulated = config.IsSimulated;
+    existingConfig.DeviceSettings = config.DeviceSettings;
 
     await context.SaveChangesAsync();
     _configRepo.AddOrUpdate(existingConfig);

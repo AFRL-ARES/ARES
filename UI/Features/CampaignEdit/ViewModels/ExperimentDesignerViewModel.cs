@@ -144,9 +144,14 @@ public partial class ExperimentDesignerViewModel : ReactiveObject
 
   public IEnumerable<CommandTemplate>? ExperimentOutputProviderCommand { get; set; }
 
+  internal StartupDesignerViewModel? StartupDesigner { get; set; }
+
   public CommandOutputVariableReference[] GetPriorVariableReferences(StepDesignerViewModel stepDesigner)
   {
-    var priorReferences = new List<CommandOutputVariableReference>();
+    var priorReferences = StartupDesigner?.StartupStepDesigners
+      .OrderBy(step => step.Index)
+      .SelectMany(step => step.GetOutputVariableReferences())
+      .ToList() ?? [];
     foreach(var currentStep in StepDesigners.OrderBy(step => step.Index))
     {
       if(currentStep == stepDesigner)

@@ -1,9 +1,7 @@
-﻿using System.Globalization;
-using Ares.Core.Device.Helpers;
+﻿using Ares.Core.Device.Helpers;
 using Ares.Core.Device.State.Export.StateGetters;
 using Ares.Datamodel.Device;
 using CsvHelper;
-using CsvHelper.Configuration;
 
 namespace Ares.Core.Device.State.Export;
 
@@ -21,54 +19,40 @@ public class DeviceStateStreamProvider : IDeviceStateStreamProvider
     var stateMaps = await _deviceStateGetter.GetStates<DeviceState>(request);
     var exports = new List<DeviceStateStream>();
 
-    var config = new CsvConfiguration(CultureInfo.InvariantCulture)
+    var options = new CsvWriterOptions
     {
-      NewLine = Environment.NewLine
+      NewLine = Environment.NewLine,
+      Quoting = CsvQuoting.WhenNeededOrWhitespace
     };
 
     foreach(var map in stateMaps)
     {
       var stream = new MemoryStream();
-      // Leave the stream open when the writer is disposed by setting leaveOpen to true
-      var writer = new StreamWriter(stream, leaveOpen: true);
-      var csv = new CsvWriter(writer, config);
-
-      try
+      var records = ToDictionary(map.Value);
+      if(records.Length > 0)
       {
-        var valuePairLines = ToDictionary(map.Value);
-
-        // Get headers from the first record, ensuring a consistent order for all rows.
-        var headers = valuePairLines.FirstOrDefault()?.Keys.ToList() ?? [];
-
-        // 1. Write the headers
+        // Use the first record's keys to keep the column order consistent.
+        var headers = records[0].Keys;
+        await using var csv = CsvWriter.Create(stream, options, leaveOpen: true);
         foreach(var header in headers)
         {
           csv.WriteField(header);
         }
-        await csv.NextRecordAsync();
+        await csv.EndRecordAsync();
 
-        // 2. Write the data rows
-        foreach(var record in valuePairLines)
+        foreach(var record in records)
         {
           foreach(var header in headers)
           {
             record.TryGetValue(header, out var value);
             csv.WriteField(value ?? string.Empty);
           }
-          await csv.NextRecordAsync();
+          await csv.EndRecordAsync();
         }
-
-        await writer.FlushAsync(); // Flush the StreamWriter
-        stream.Position = 0; // Reset the stream position to the beginning
-
-        exports.Add(new DeviceStateStream(Path.ChangeExtension(map.Key, "csv"), stream));
       }
-      finally
-      {
-        // CsvWriter does not dispose the underlying writer by default.
-        // We should dispose it to ensure everything is flushed correctly.
-        await writer.DisposeAsync();
-      }
+
+      stream.Position = 0;
+      exports.Add(new DeviceStateStream(Path.ChangeExtension(map.Key, "csv"), stream));
     }
     return exports;
   }
@@ -95,4 +79,3 @@ public class DeviceStateStreamProvider : IDeviceStateStreamProvider
     return dict;
   }
 }
-

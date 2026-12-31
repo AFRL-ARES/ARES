@@ -306,6 +306,61 @@ public class InterpreterTests
     await RunScriptAsync(script);
   }
 
+  [TestCase("Float")]
+  [TestCase("Int")]
+  public async Task Numeric_Scalar_Values_Support_Arithmetic_And_Comparison(string scalarType)
+  {
+    var value = scalarType switch
+    {
+      "Float" => AresValueHelper.CreateFloat(2.5),
+      "Int" => AresValueHelper.CreateInt(2),
+      _ => throw new ArgumentOutOfRangeException(nameof(scalarType), scalarType, null)
+    };
+
+    var env = await RunScriptWithEnvironmentAsync(
+      """
+      sum = value + 1
+      difference = value - 1
+      product = value * 2
+      quotient = value / 2
+      remainder = value % 2
+      negative = -value
+      less_than = value < 3
+      greater_than = value > 1
+      """,
+      environment => environment.AssignVariable("value", value));
+
+    var expected = scalarType == "Float" ? 2.5 : 2d;
+    Assert.That(env["sum"].NumberValue, Is.EqualTo(expected + 1));
+    Assert.That(env["difference"].NumberValue, Is.EqualTo(expected - 1));
+    Assert.That(env["product"].NumberValue, Is.EqualTo(expected * 2));
+    Assert.That(env["quotient"].NumberValue, Is.EqualTo(expected / 2));
+    Assert.That(env["remainder"].NumberValue, Is.EqualTo(expected % 2));
+    Assert.That(env["negative"].NumberValue, Is.EqualTo(-expected));
+    Assert.That(env["less_than"].BoolValue, Is.True);
+    Assert.That(env["greater_than"].BoolValue, Is.True);
+  }
+
+  [TestCase("Float")]
+  [TestCase("Int")]
+  public async Task Validation_Allows_Numeric_Scalar_Values_In_Arithmetic_And_Comparison(string scalarType)
+  {
+    var type = scalarType switch
+    {
+      "Float" => AresDataType.Float,
+      "Int" => AresDataType.Int,
+      _ => throw new ArgumentOutOfRangeException(nameof(scalarType), scalarType, null)
+    };
+
+    await ValidateScriptAsync(
+      """
+      sum = value + 1
+      product = value * 2
+      less_than = value < 3
+      """,
+      environment => environment.AssignVariable("value", AresValueHelper.CreateNumber(2), AresSchemaBuilder.Entry(type).Build()));
+  }
+
   [Test]
   public async Task Quantity_Add_Returns_Result_In_Left_Unit()
   {
@@ -1565,6 +1620,89 @@ public class InterpreterTests
       """;
 
     await RunScriptAsync(script);
+  }
+
+  [Test]
+  public async Task Int_Array_Append_Preserves_Integer_Precision_And_Returns_Unit()
+  {
+    var script = """
+      result = nums.append(3)
+      nums.append(maxInt)
+      """;
+    var array = new IntArray();
+    array.Ints.Add(1);
+    void Configure(AresScriptEnvironment env)
+    {
+      env.AssignVariable("nums", new AresValue { IntArrayValue = array });
+      env.AssignVariable("maxInt", AresValueHelper.CreateInt(long.MaxValue));
+    }
+
+    await ValidateScriptAsync(script, Configure);
+    Assert.That(array.Ints, Is.EqualTo(new[] { 1L }));
+    var environment = await RunScriptWithEnvironmentAsync(script, Configure);
+
+    Assert.That(environment["nums"].IntArrayValue.Ints, Is.EqualTo(new[] { 1L, 3L, long.MaxValue }));
+    Assert.That(environment["result"], Is.EqualTo(AresValueHelper.CreateUnit()));
+  }
+
+  [Test]
+  public async Task Float_Array_Append_Accepts_Literals_And_Typed_Floats_And_Returns_Unit()
+  {
+    var script = """
+      result = nums.append(2.5)
+      nums.append(sample)
+      """;
+    var array = new FloatArray();
+    array.Floats.Add(1.25);
+    void Configure(AresScriptEnvironment env)
+    {
+      env.AssignVariable("nums", new AresValue { FloatArrayValue = array });
+      env.AssignVariable("sample", AresValueHelper.CreateFloat(3.75));
+    }
+
+    await ValidateScriptAsync(script, Configure);
+    var environment = await RunScriptWithEnvironmentAsync(script, Configure);
+
+    Assert.That(environment["nums"].FloatArrayValue.Floats, Is.EqualTo(new[] { 1.25, 2.5, 3.75 }));
+    Assert.That(environment["result"], Is.EqualTo(AresValueHelper.CreateUnit()));
+  }
+
+  [TestCase(AresDataType.IntArray, AresDataType.Int)]
+  [TestCase(AresDataType.FloatArray, AresDataType.Float)]
+  public async Task Typed_Array_Append_Validates_In_Function_Bodies_And_Is_Offered_In_Completions(
+    AresDataType arrayType, AresDataType elementType)
+  {
+    var script = $"""
+      def add(nums: {arrayType}, value: {elementType}) -> Unit:
+        return nums.append(value)
+      """;
+    await ValidateScriptAsync(script);
+
+    var completions = await BuildCompletionsAsync(script, 2, "  return nums.".Length + 1);
+    var append = completions.Single(item => item.Label == "append");
+    Assert.That(append.InsertText, Is.EqualTo("append(${1:value})"));
+  }
+
+  [TestCase(AresDataType.IntArray, "\"oops\"", "type mismatch", "whole number")]
+  [TestCase(AresDataType.FloatArray, "\"oops\"", "type mismatch", "must be a number")]
+  [TestCase(AresDataType.IntArray, "2.5", "whole number", "whole number")]
+  [TestCase(AresDataType.IntArray, "9223372036854775808.0", "64-bit integer range", "64-bit integer range")]
+  public async Task Typed_Array_Append_Rejects_Invalid_Values(
+    AresDataType arrayType, string argument, string validationMessage, string runtimeMessage)
+  {
+    var script = $"nums.append({argument})\n";
+    void Configure(AresScriptEnvironment env)
+    {
+      var array = arrayType == AresDataType.IntArray
+        ? new AresValue { IntArrayValue = new IntArray() }
+        : new AresValue { FloatArrayValue = new FloatArray() };
+      env.AssignVariable("nums", array);
+    }
+
+    var validationError = await Assert.ThrowsAsync<AresInterpreterException>(() => ValidateScriptAsync(script, Configure));
+    Assert.That(validationError?.Message, Does.Contain(validationMessage));
+    var runtimeError = await Assert.ThrowsAsync<InvalidOperationException>(() => RunScriptWithEnvironmentAsync(script, Configure));
+    Assert.That(runtimeError?.Message, Does.Contain(runtimeMessage));
   }
 
   [Test]
