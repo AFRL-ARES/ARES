@@ -600,6 +600,36 @@ internal class CampaignExecutorTests
     _notifier.Verify(value => value.Notify("Safe Mode Failed!", It.Is<string>(message => message.Contains("Offline Valve")), NotificationSeverityEnum.Error), Times.Once);
   }
 
+  [Test]
+  public async Task Startup_Output_Can_Bind_An_Argument_In_Every_Experiment()
+  {
+    var template = TestCampaignProvider.GetSampleCampaignTemplate(_replyAnalyzer);
+    var experimentCommand = template.ExperimentTemplate.StepTemplates[0].CommandTemplates[0];
+    var startupCommand = experimentCommand.Clone();
+    startupCommand.DeviceCommand.Metadata.Name = "startup";
+    startupCommand.OutputVarName = "startupResult";
+    template.StartupTemplate = CreateEmptyTemplate("Startup");
+    template.StartupTemplate.StepTemplates.Add(TestCampaignProvider.GetStepTemplate("Startup step", false, startupCommand));
+
+    experimentCommand.DeviceCommand.Metadata.Name = "consumeStartup";
+    var binding = experimentCommand.ArgumentBindings[0];
+    binding.Metadata.Schema = new AresValueSchema { Type = AresDataType.Number };
+    binding.SetCommandVariableSource("startupResult.offset");
+
+    var device = new StartupOutputDevice();
+    _deviceRepo.AddOrUpdate(device);
+    var executor = CreateExecutor(template, stopAfterExperiments: 2);
+    using var control = new ExecutionControlTokenSource();
+
+    var summary = await executor.Execute(control.Token).WaitAsync(TimeSpan.FromSeconds(5));
+
+    using var assertions = Assert.EnterMultipleScope();
+    Assert.That(executor.Status.State, Is.EqualTo(ExecutionState.Succeeded));
+    Assert.That(summary.ExperimentSummaries, Has.Count.EqualTo(2));
+    Assert.That(device.StartupCalls, Is.EqualTo(1));
+    Assert.That(device.ReceivedValues, Is.EqualTo(new[] { 42d, 42d }));
+  }
+
   private async Task<(CampaignExecutionSummary Summary, ExecutionState State)> StopWhileWaitingForDecision(Action<ExecutionControlTokenSource> stop)
   {
     UseDeviceResults(FailedResult());
@@ -702,6 +732,28 @@ internal class CampaignExecutorTests
 
   private static CommandResult[] FailedResult()
     => [new CommandResult { Success = false, StatusCode = CommandStatusCode.CommandFailed, Error = "Test failure" }];
+
+  private sealed class StartupOutputDevice : TestDevice
+  {
+    public int StartupCalls { get; private set; }
+    public List<double> ReceivedValues { get; } = [];
+
+    public override Task<CommandResult> ExecuteCommand(string command, List<DeviceCommandArgument> parameters, CancellationToken token)
+    {
+      if(command == "startup")
+      {
+        StartupCalls++;
+        var value = AresValueHelper.CreateStruct();
+        value.StructValue.Fields["offset"] = AresValueHelper.CreateNumber(42);
+        return Task.FromResult(new CommandResult { Success = true, Result = value });
+      }
+
+      if(command == "consumeStartup")
+        ReceivedValues.Add(parameters.Single().ArgValue.NumberValue);
+
+      return Task.FromResult(SuccessfulResult());
+    }
+  }
 
   private sealed class ResultSequenceDevice : TestDevice
   {

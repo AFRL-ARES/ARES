@@ -289,7 +289,7 @@ public class CampaignExecutor : ICampaignExecutor
             break;
 
           case ExperimentPhase.Execute:
-            currentPhase = await ExecuteCurrentExperiment(currentExperimentPath, token);
+            currentPhase = await ExecuteCurrentExperiment(currentExperimentPath, startupSummary, token);
             break;
 
           case ExperimentPhase.Analyze:
@@ -407,7 +407,8 @@ public class CampaignExecutor : ICampaignExecutor
     }
   }
 
-  private async Task<ExperimentPhase> ExecuteCurrentExperiment(string currentExperimentPath, ExecutionControlToken token)
+  private async Task<ExperimentPhase> ExecuteCurrentExperiment(
+    string currentExperimentPath, ExperimentExecutionSummary startupSummary, ExecutionControlToken token)
   {
     if(_currentExecutorResult.ExperimentExecutor is null)
     {
@@ -415,7 +416,7 @@ public class CampaignExecutor : ICampaignExecutor
       return ExperimentPhase.Failed;
     }
 
-    _currentSummary = await ExecuteTemplate(_currentExecutorResult.ExperimentExecutor, false, false, token);
+    _currentSummary = await ExecuteTemplate(_currentExecutorResult.ExperimentExecutor, false, false, token, startupSummary);
     _currentSummary.ResultOutputPath = currentExperimentPath;
 
     if(token.IsCancelled)
@@ -970,7 +971,12 @@ public class CampaignExecutor : ICampaignExecutor
     return result;
   }
 
-  private async Task<ExperimentExecutionSummary> ExecuteTemplate(ExperimentExecutor experimentExecutor, bool isStartup, bool isCloseout, ExecutionControlToken token)
+  private async Task<ExperimentExecutionSummary> ExecuteTemplate(
+    ExperimentExecutor experimentExecutor,
+    bool isStartup,
+    bool isCloseout,
+    ExecutionControlToken token,
+    ExperimentExecutionSummary? startupSummary = null)
   {
     if(!Status.ExperimentExecutionStatuses.Any(s => s.ExperimentId == experimentExecutor.Status.ExperimentId))
     {
@@ -997,7 +1003,8 @@ public class CampaignExecutor : ICampaignExecutor
     });
 
     _logger.LogDebug("About to execute the template {TemplateName}", experimentExecutor.Template.Name);
-    var result = await experimentExecutor.Execute(token);
+    var startupCommands = startupSummary?.StepSummaries.SelectMany(step => step.CommandSummaries) ?? [];
+    var result = await experimentExecutor.Execute(token, startupCommands);
     return result;
   }
 
