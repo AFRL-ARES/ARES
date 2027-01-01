@@ -1,53 +1,21 @@
-using Ares.Core.Device.Repos;
-using Ares.Core.Execution;
+using Ares.Core.Execution.Safety;
 using Ares.Services;
 using Grpc.Core;
-using System;
 using System.Threading.Tasks;
 
 namespace Ares.Core.Grpc.Services.Safety;
 
-public class AresSafetyManagementService : AresSafetyService.AresSafetyServiceBase
+public class AresSafetyManagementService(IExecutionSafetyManager safetyManager) : AresSafetyService.AresSafetyServiceBase
 {
-  private readonly IExecutionManager _executionManager;
-  private readonly IAresDeviceRepo _deviceRepo;
-
-  public AresSafetyManagementService(IExecutionManager executionManager, IAresDeviceRepo deviceRepo)
+  public override async Task<EmergencyStopResponse> RequestEmergencyStop(EmergencyStopRequest request, ServerCallContext? context)
   {
-    _executionManager = executionManager;
-    _deviceRepo = deviceRepo;
-  }
-
-  public override Task<EmergencyStopResponse> RequestEmergencyStop(EmergencyStopRequest request, ServerCallContext? context)
-  {
-    EmergencyStopResponse response;
-
-    try
+    var success = await safetyManager.EnterSafeMode();
+    return new EmergencyStopResponse
     {
-      //Stop current campaign execution
-      _executionManager.Stop();
-
-      foreach(var device in _deviceRepo)
-      {
-        device.EnterSafeMode();
-      }
-
-      response = new EmergencyStopResponse()
-      {
-        Status = EmergencyStopStatus.Success,
-        StatusMessage = "Emergency stop successfully processed. Any running campaigns have been paused, and all devices have entered safe mode."
-      };
-    }
-
-    catch(Exception e)
-    {
-      response = new EmergencyStopResponse()
-      {
-        Status = EmergencyStopStatus.Error,
-        StatusMessage = e.Message
-      };
-    }
-
-    return Task.FromResult(response);
+      Status = success ? EmergencyStopStatus.Success : EmergencyStopStatus.Error,
+      StatusMessage = success
+        ? "ARES entered safe mode and requested campaign stop."
+        : "ARES failed to enter safe mode."
+    };
   }
 }
